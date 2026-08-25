@@ -52,6 +52,29 @@ def test_migration_reuses_the_backend_image_instead_of_rebuilding() -> None:
     assert "build:" not in migration
 
 
+def test_ollama_model_pull_waits_once_without_a_recurring_healthcheck() -> None:
+    """Startup waits for Ollama without filling its access log forever."""
+    ollama = COMPOSE.split("  ollama:", maxsplit=1)[1].split(
+        "  # One-shot: pull", maxsplit=1
+    )[0]
+    pull = COMPOSE.split("  ollama-pull:", maxsplit=1)[1].split(
+        "  # One-shot schema", maxsplit=1
+    )[0]
+
+    assert "healthcheck:" not in ollama
+    assert "condition: service_started" in pull
+    assert "until ollama list >/dev/null 2>&1" in pull
+    assert '"$$attempt" -ge 60' in pull
+
+
+def test_frontend_does_not_make_the_backend_poll_itself_forever() -> None:
+    """Nginx can start after the backend container without a Docker liveness loop."""
+    frontend = COMPOSE.split("  frontend:", maxsplit=1)[1]
+
+    assert "HEALTHCHECK" not in BACKEND_DOCKERFILE
+    assert "condition: service_started" in frontend
+
+
 def test_deploy_script_exposes_explicit_cpu_and_gpu_modes() -> None:
     """A machine without NVIDIA can choose CPU mode without the GPU overlay."""
     assert 'runtime="${1:-gpu}"' in DEPLOY_SCRIPT

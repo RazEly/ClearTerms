@@ -84,11 +84,6 @@ services:
       - "127.0.0.1:11434:11434"
     volumes:
       - ollama_data:/root/.ollama
-    healthcheck:
-      test: ["CMD", "ollama", "list"]
-      interval: 5s
-      timeout: 3s
-      retries: 10
 
     # CPU-compatible by default. `docker-compose.gpu.yml` adds the NVIDIA
     # device reservation when the deployment target has a supported GPU.
@@ -103,10 +98,27 @@ services:
     restart: "no"
     depends_on:
       ollama:
-        condition: service_healthy
+        condition: service_started
     environment:
       OLLAMA_HOST: http://ollama:11434
-    entrypoint: ["sh", "-c", "ollama pull qwen2.5:0.5b"]
+    # A Compose health check would poll this endpoint forever and make Ollama's
+    # access log noisy. This one-shot job instead waits only while the server
+    # starts, then pulls the model. A bounded wait makes a failed server visible
+    # rather than leaving Compose blocked indefinitely.
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        attempt=0
+        until ollama list >/dev/null 2>&1; do
+          attempt=$$((attempt + 1))
+          if [ "$$attempt" -ge 60 ]; then
+            echo "Ollama did not become reachable within 60 seconds." >&2
+            exit 1
+          fi
+          sleep 1
+        done
+        exec ollama pull qwen2.5:0.5b
 
   # One-shot schema gate. Keeping migrations out of the web process makes a
   # failed migration visible and prevents multiple backend replicas racing it.
@@ -150,10 +162,11 @@ services:
     ports:
       - "127.0.0.1:5173:8080"   # local browser / SSH tunnel — 8080 = nginx port
     depends_on:
-      # Wait until the backend is healthy (HEALTHCHECK in backend/Dockerfile), not
-      # merely started, so early proxied requests don't hit a cold/absent backend.
+      # Nginx may start as soon as the backend container exists. It retries
+      # upstream connections naturally; a permanent Docker health probe here
+      # would only produce repetitive successful /health access logs.
       backend:
-        condition: service_healthy
+        condition: service_started
 
 volumes:
   pgdata:

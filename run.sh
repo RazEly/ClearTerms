@@ -4,6 +4,10 @@
 #                     reload. Ollama runs on the host. Fast iteration. (default)
 #   ./run.sh docker   everything in containers (db, minio, ollama, backend,
 #                     frontend) via docker compose. Prod-like, no host deps.
+#   ./run.sh seed     fill an already-running stack with demo users, forum
+#                     threads, DMs and images. Waits for the backend to answer
+#                     first. Extra args go to scripts/seed.py (--days,
+#                     --no-backdate, --help, …). Safe to re-run.
 #
 # The agent runs on qwen2.5:0.5b (backend default in app/core/config.py); the
 # ollama serve/pull below bring it up on the host for dev mode.
@@ -109,6 +113,49 @@ docker)
     exec docker compose up --build
     ;;
 
+seed)
+    # --help and --preview-images never talk to the backend; don't make them sit
+    # through the health wait.
+    for arg in "${@:2}"; do
+        case "$arg" in
+        -h | --help | --preview-images)
+            exec uv run --project backend python scripts/seed.py "${@:2}"
+            ;;
+        esac
+    done
+
+    # Backdating rewrites created_at over a direct Postgres connection, so the
+    # seeder needs the same POSTGRES_PASSWORD compose does. --no-backdate skips
+    # that pass entirely, and then only the HTTP API is touched.
+    if [[ " ${*:2} " != *" --no-backdate "* ]]; then
+        check_compose_secrets
+    fi
+
+    # Works against either mode: both publish the backend on :8000. Waiting
+    # beats failing — `./run.sh docker` returns before the backend is serving,
+    # and a cold start also pulls the Ollama model.
+    printf 'Waiting for the backend on :8000'
+    for _ in $(seq 120); do
+        if curl -sf -m 2 http://localhost:8000/health >/dev/null 2>&1; then
+            backend_up=1
+            break
+        fi
+        printf '.'
+        sleep 1
+    done
+    printf '\n'
+
+    if [[ -z "${backend_up:-}" ]]; then
+        printf 'Backend never answered on http://localhost:8000/health.\n' >&2
+        printf 'Start the stack first: ./run.sh docker (or ./run.sh dev).\n' >&2
+        exit 1
+    fi
+
+    # uv run syncs backend/ on the way in, so no separate install step. Extra
+    # args pass through: ./run.sh seed --days 40 --no-backdate
+    exec uv run --project backend python scripts/seed.py "${@:2}"
+    ;;
+
 dev)
     ensure_dev_compose_secrets
 
@@ -151,7 +198,7 @@ dev)
     ;;
 
 *)
-    echo "usage: $0 [dev|docker]" >&2
+    echo "usage: $0 [dev|docker|seed]" >&2
     exit 2
     ;;
 esac

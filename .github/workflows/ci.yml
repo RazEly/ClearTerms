@@ -99,11 +99,41 @@ jobs:
       - name: Build (typecheck gate)
         run: npm run build
 
+  extension:
+    name: Extension (type · build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: extension
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: extension/package-lock.json
+
+      - name: Install deps
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Build unpacked extension
+        run: npm run build
+
   images:
     name: Images (docker build)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Validate private VM Compose topology
+        run: |
+          docker compose config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.gpu.yml config --quiet
 
       - name: Set up Buildx
         uses: docker/setup-buildx-action@v3

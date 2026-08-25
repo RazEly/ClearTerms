@@ -289,10 +289,10 @@ overwriting one that is set), `docker compose up -d --build`, waits for
 after that. The `.env` helpers and the health wait are shared between the two
 scripts in `scripts/lib-common.sh` — edit them there, not in either caller.
 
-`PUBLIC_HOST` in the repo-root `.env` is the one setting that is wrong by
-default on a shared machine: presigned image URLs are resolved by the *browser*,
-so it has to name a host the viewer can reach. Empty means `localhost`, which is
-correct only when the viewer sits on the machine running the stack.
+Both published ports bind to `127.0.0.1`, so a server install is reached over an
+SSH tunnel rather than an open port — and it needs **both** 5173 and 9000
+forwarded, since the browser fetches images straight from MinIO rather than
+through nginx. `docs/vm-deployment.md` covers the VM workflow.
 
 ## Working on the backend
 

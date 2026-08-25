@@ -3,6 +3,12 @@ __pycache__/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.coverage
+.coverage.*
+coverage/
+htmlcov/
+*.egg-info/
+.venv/
 
 # OS / editor
 .DS_Store
@@ -13,7 +19,6 @@ __pycache__/
 # Runtime / build artifacts
 backend/data/*
 !backend/data/.gitkeep
-backend/.venv/
 frontend/node_modules/
 frontend/dist/
 frontend/dist-ssr/
@@ -21,4 +26,5 @@ seed-preview/
 
 # Secrets / local config
 .env
+backups/
 .claude/

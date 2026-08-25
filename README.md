@@ -103,7 +103,7 @@ Analysis is **preference-independent**:
 - **Testing — hybrid**: test-first for backend logic (analysis pipeline, preference matching, API contracts); build-first for UI and extension, tests added once the shape stabilizes.
 - **Database — PostgreSQL** (asyncpg), schema managed by Alembic migrations. Chosen over SQLite so concurrent writes from the analysis queue + forum don't serialize on a single writer.
 - **LLM — qwen2.5:0.5b via Ollama**; PydanticAI structured output enforces the classification schema and keeps the agent code provider-agnostic in case a hosted model is needed later. `model_version` on Analysis rows handles cache invalidation on model/prompt changes.
-- **CI/CD — GitHub Actions.** PR pipeline: lint (ruff + eslint) → typecheck (mypy + tsc) → unit tests (pytest + vitest) → build check (docker compose build, extension zip). LLM calls are mocked in CI; a small hand-labeled eval set (~20 TOS) runs as a separate manual/nightly job against the real model to catch prompt-quality drift. CD deferred until a deployment target exists (tag → build image → push registry → deploy).
+- **CI/CD — GitHub Actions.** PR pipeline: backend Ruff/mypy/pytest, frontend lint/build, extension typecheck/build, Compose validation, and backend/frontend image builds. The real Ollama test tier uses the small configured model; slow and stress tiers remain opt-in. CD is deferred until a deployment target exists.
 - **Extension auth — `externally_connectable` token handoff** (see Auth section). No anonymous mode.
 
 ## Open Questions
@@ -146,25 +146,13 @@ starting it again.
 
 ### Reaching it from another computer
 
-The app is served on **5173**, and the browser fetches images **directly** from
-MinIO on **9000** — that second port is the one people forget, and without it the
-pages load but every image is a broken frame.
+`docker-compose.yml` binds both published ports to **127.0.0.1**, so nothing is
+exposed to the network and there are no firewall rules to open. Reach a server
+install by forwarding them over SSH.
 
-`PUBLIC_HOST` in `.env` is the host presigned image URLs are built from. The
-*browser* resolves them, so it has to name something the viewer can reach; empty
-means `localhost`, which is right only when the viewer is on the machine running
-the stack.
-
-**Over an SSH tunnel** — nothing exposed, no firewall rules, and the quickest way
-to look at a server install from a laptop. On the server:
-
-```bash
-cd ~/clearterms
-sed -i 's/^PUBLIC_HOST=.*/PUBLIC_HOST=localhost/' .env
-docker compose up -d backend      # recreates just that container, seconds
-```
-
-On the laptop, forwarding **both** ports:
+Two ports, not one: **5173** serves the app, and the browser fetches images
+**directly** from MinIO on **9000**. Forward only 5173 and the pages load with
+every image a broken frame.
 
 ```bash
 ssh -i ~/.ssh/your_key \
@@ -173,27 +161,12 @@ ssh -i ~/.ssh/your_key \
     user@server
 ```
 
-Leave that session open and browse **http://localhost:5173**. Forwarding only
-5173 loads the app with no images; forwarding neither loads nothing at all. If
-`ssh` reports `bind: Address already in use`, a local stack already holds those
-ports — stop it with `docker compose stop`.
+Leave that session open and browse **http://localhost:5173**. If `ssh` reports
+`bind: Address already in use`, a local stack already holds those ports — stop it
+with `docker compose stop`.
 
-**Exposed directly** — for teammates browsing without a tunnel. Set the host to
-one they can actually reach, which on a cloud VM is its *public* address, not the
-private NIC address `setup.sh` detects:
-
-```bash
-curl -s ifconfig.me                                  # the public IP
-sed -i 's/^PUBLIC_HOST=.*/PUBLIC_HOST=<that-ip>/' .env
-docker compose up -d backend
-```
-
-Then open **5173** and **9000** inbound in the firewall or cloud security group.
-Port 8000 stays internal either way — nginx proxies `/api` to the backend over
-the Compose network.
-
-Changing `PUBLIC_HOST` never needs a rebuild or a re-seed: presigned URLs are
-generated per request, so existing images start working immediately.
+For a longer-lived deployment, `docs/vm-deployment.md` covers the VM workflow,
+including `scripts/deploy-vm.sh` and the GPU overlay.
 
 ## Tech Stack
 
@@ -202,3 +175,92 @@ generated per request, so existing images start working immediately.
 - FastAPI: backend
 - React: frontend (web app)
 - Chrome extension: Manifest V3
+
+## Run locally: Linux, macOS, and Windows
+
+The full CPU stack runs on all three platforms through Docker's Linux
+containers. This is the simplest local setup because PostgreSQL, MinIO, Ollama,
+the API, and the web app start together.
+
+Prerequisites:
+
+- Linux: Docker Engine with the Compose V2 plugin.
+- macOS: Docker Desktop.
+- Windows: Docker Desktop configured for **Linux containers** with the WSL 2
+  backend. Use a WSL terminal for the Unix commands below, or the PowerShell
+  alternatives where shown.
+
+Also install Git and ensure Docker has sufficient disk and memory for the
+Ollama model. The first startup downloads `qwen2.5:0.5b`, so it can take a few
+minutes.
+
+### 1. Start the CPU stack
+
+From the repository root, on every platform:
+
+```bash
+docker compose up --detach --build
+```
+
+Open <http://localhost:5173>. Docker maps all service ports only to localhost;
+the API is at `http://localhost:8000`, and `http://localhost:9000` is used by
+short-lived media links.
+
+Check readiness and stop the stack when finished:
+
+```bash
+curl --fail http://localhost:8000/ready
+docker compose down
+```
+
+In PowerShell, use this readiness check instead:
+
+```powershell
+Invoke-WebRequest http://localhost:8000/ready | Select-Object -Expand StatusCode
+```
+
+No secrets file is needed for this private/local path: Compose supplies
+committed high-entropy defaults. To replace them later, copy `.env.example` to
+`.env` and set any of `CLEARTERMS_JWT_SECRET`, `POSTGRES_PASSWORD`, or
+`MINIO_ROOT_PASSWORD`. Never expose the known defaults on a public network.
+
+### Platform notes
+
+- **Linux:** `./run.sh dev` also supports hot-reload development with the
+  backend and frontend on the host. It requires Bash, uv, Node.js, Docker, and
+  Ollama installed on the host.
+- **macOS:** use the Docker CPU path above (including Apple Silicon). The
+  Bash scripts work, but GPU mode is unavailable on Macs.
+- **Windows:** Docker Desktop + WSL 2 is the supported path. `run.sh` and the
+  files in `scripts/` are Bash scripts, so run them in WSL or Git Bash, not
+  Command Prompt/PowerShell. Native PowerShell can still use `docker compose`
+  directly as shown above.
+
+For an NVIDIA-capable machine with Docker's NVIDIA runtime, add the GPU overlay:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --detach --build
+```
+
+Without that runtime, use the default CPU command. It is fully functional, but
+document analysis is slower.
+
+### 2. Chrome extension
+
+After the web app is running, build and load the extension on the same machine:
+
+```bash
+cd extension
+npm ci
+npm run build
+```
+
+In Chrome, open `chrome://extensions`, enable **Developer mode**, select
+**Load unpacked**, and choose `extension/dist`. Reload it after each rebuild.
+
+## Private VM deployment
+
+For a private VM—CPU or NVIDIA GPU—used through SSH tunnels from a local browser
+and unpacked extension, follow
+[the VM deployment guide](docs/vm-deployment.md). It includes deployment,
+backup, validation, and extension-loading instructions.

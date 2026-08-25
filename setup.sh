@@ -3,7 +3,6 @@
 #
 #   ./setup.sh                       install prerequisites, write .env, build,
 #                                    start the stack, seed it with demo data
-#   ./setup.sh --public-host 10.0.0.7
 #   ./setup.sh --no-seed --yes
 #
 # Everything after this is `./run.sh docker`.
@@ -17,8 +16,6 @@ cd "$(dirname "$0")"
 
 # --- arguments ------------------------------------------------------------
 
-public_host="${PUBLIC_HOST:-}"
-public_host_given=0
 seed=1
 assume_yes=0
 
@@ -27,10 +24,6 @@ usage() {
     cat <<'USAGE'
 
 options:
-  --public-host HOST  Host the browser uses to reach MinIO for images. Use the
-                      machine's hostname or IP when others will browse the app
-                      from elsewhere; omit it on a laptop. Hostname or IP only,
-                      no scheme and no port.
   --no-seed           Skip the demo data (and the uv install it needs).
   --yes               Assume yes: never prompt. For unattended runs.
   -h, --help          This text.
@@ -39,17 +32,6 @@ USAGE
 
 while (($#)); do
     case "$1" in
-    --public-host)
-        [[ $# -ge 2 ]] || { printf -- '--public-host needs a value\n' >&2; exit 2; }
-        public_host="$2"
-        public_host_given=1
-        shift 2
-        ;;
-    --public-host=*)
-        public_host="${1#*=}"
-        public_host_given=1
-        shift
-        ;;
     --no-seed) seed=0; shift ;;
     --yes | -y) assume_yes=1; shift ;;
     -h | --help) usage; exit 0 ;;
@@ -82,13 +64,6 @@ apt_install() {
     step "Installing $* with apt"
     sudo apt-get update -qq
     sudo apt-get install -y -qq "$@"
-}
-
-primary_ip() {
-    case "$os" in
-    linux) hostname -I 2>/dev/null | awk '{print $1}' ;;
-    macos) ipconfig getifaddr en0 2>/dev/null || true ;;
-    esac
 }
 
 # --- platform -------------------------------------------------------------
@@ -216,29 +191,6 @@ fi
 step "Writing .env"
 ensure_compose_secrets
 
-# PUBLIC_HOST is what presigned image URLs are built from, and the browser is
-# what resolves them — so it has to name a host the *viewer* can reach. Empty
-# falls back to localhost in docker-compose.yml, which is right on a laptop and
-# wrong on a shared machine, where it points every viewer at their own computer.
-if ((public_host_given)); then
-    set_compose_env PUBLIC_HOST "$public_host"
-    note "PUBLIC_HOST=$public_host"
-elif compose_secret_is_set PUBLIC_HOST; then
-    public_host="$(sed -n 's/^[[:space:]]*PUBLIC_HOST[[:space:]]*=[[:space:]]*//p' .env | tail -1)"
-    note "PUBLIC_HOST already set to ${public_host:-<exported>}"
-else
-    detected="$(primary_ip)"
-    if [[ -t 0 ]] && ((!assume_yes)); then
-        read -r -p "    Host others will browse from [${detected:-localhost}]: " answer
-        public_host="${answer:-${detected:-localhost}}"
-        set_compose_env PUBLIC_HOST "$public_host"
-        note "PUBLIC_HOST=$public_host"
-    else
-        note "PUBLIC_HOST left empty — image URLs will point at localhost."
-        note "If others browse this machine, re-run with --public-host ${detected:-<ip>}."
-    fi
-fi
-
 # --- build and start ------------------------------------------------------
 
 step "Building and starting the stack"
@@ -261,17 +213,14 @@ fi
 
 # --- summary --------------------------------------------------------------
 
-host="${public_host:-localhost}"
 step "Done"
-printf '    App:     http://%s:5173\n' "$host"
-printf '    MinIO:   http://%s:9001 (console)\n' "$host"
+printf '    App:     http://localhost:5173\n'
+printf '    MinIO:   http://localhost:9001 (console)\n'
 ((seed)) || printf '    Seed it any time with: ./run.sh seed\n'
 
-if [[ "$host" != localhost ]]; then
-    printf '\n    Open ports 5173 and 9000 in the firewall: 5173 serves the app, and the\n'
-    printf '    browser fetches images straight from MinIO on 9000. Port 8000 stays\n'
-    printf '    internal — nginx proxies /api over the Compose network.\n'
-fi
+printf '\n    Reachable from this machine only — docker-compose.yml binds 5173 and\n'
+printf '    9000 to 127.0.0.1. From another computer, forward both over SSH:\n'
+printf '      ssh -L 5173:localhost:5173 -L 9000:localhost:9000 user@host\n'
 
 if [[ -n "${needs_relogin:-}" || -n "${docker_group_added:-}" ]]; then
     printf '\n    Log out and back in before running ./run.sh docker — you were added to the\n'

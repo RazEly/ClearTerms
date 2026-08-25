@@ -22,13 +22,17 @@ dependencies = [
     "pillow>=10.0",
     "boto3>=1.34",
     "filetype>=1.2.0",
+    # Not used by the app itself — it is the client scripts/seed.py drives the
+    # public API with. Kept out of the dev group so the seeder runs against a
+    # `--no-dev` install (the Docker image, a deployment VM), not only a checkout
+    # with test deps.
+    "httpx>=0.27",
 ]
 
 [dependency-groups]
 dev = [
     "pytest>=8.0",
     "pytest-asyncio>=0.24",
-    "httpx>=0.27",
     "ruff>=0.6",
     "mypy>=1.11",
     "testcontainers[postgres]>=4.0",

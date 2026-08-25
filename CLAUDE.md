@@ -280,6 +280,20 @@ The agent (`agent/classifier.py::analyze`) is fully implemented: chunk →
 classify each chunk against Ollama → verbatim-evidence check → densify to one
 score per category. It needs a live Ollama; tests run it against a tiny model.
 
+## Running the whole thing
+
+`./setup.sh` is the one-time path on a fresh machine: installs Docker and uv if
+absent, fills the repo-root `.env` (generating any missing secret, never
+overwriting one that is set), `docker compose up -d --build`, waits for
+`/health`, then seeds. Idempotent. `./run.sh docker|dev|seed` is everything
+after that. The `.env` helpers and the health wait are shared between the two
+scripts in `scripts/lib-common.sh` — edit them there, not in either caller.
+
+`PUBLIC_HOST` in the repo-root `.env` is the one setting that is wrong by
+default on a shared machine: presigned image URLs are resolved by the *browser*,
+so it has to name a host the viewer can reach. Empty means `localhost`, which is
+correct only when the viewer sits on the machine running the stack.
+
 ## Working on the backend
 
 ```bash

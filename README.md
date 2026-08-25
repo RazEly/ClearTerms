@@ -111,6 +111,39 @@ Analysis is **preference-independent**:
 - Clause category taxonomy: categories to be defined manually (not derived from external sources), plus few-shot examples per category.
 - Per-category scoring scale (e.g. 0–2: absent / present-standard / present-aggressive) — finalize alongside the taxonomy.
 
+## Running it
+
+On a machine that has never run ClearTerms:
+
+```bash
+git clone https://github.com/razilai/ClearTerms.git
+cd ClearTerms
+./setup.sh          # prerequisites, .env, build, start, demo data
+```
+
+`setup.sh` installs Docker and uv if they are missing, generates the secrets
+Compose needs, brings the whole stack up and seeds it with users, forum threads
+and direct messages. The first run takes about ten minutes — two image builds
+plus the Ollama model pull. It is safe to re-run.
+
+If anyone will browse the app from another machine, tell it which host to build
+image URLs from, or uploaded images render broken for them:
+
+```bash
+./setup.sh --public-host 10.0.0.7      # this machine's hostname or IP
+```
+
+After that, one command:
+
+```bash
+./run.sh docker     # everything in containers
+./run.sh dev        # backend + frontend on the host, hot reload
+./run.sh seed       # re-seed a running stack
+```
+
+Ports: **5173** serves the app and **9000** serves images from MinIO — open both
+in the firewall on a shared machine. Port 8000 stays internal.
+
 ## Tech Stack
 
 - PydanticAI + Ollama: LLM and agents (server-side)

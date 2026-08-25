@@ -16,7 +16,19 @@ from app.services import auth as auth_service
 from app.services import rate_limit as rate_limit_service
 from app.services.exceptions import InvalidTokenError
 
-SessionDep = Annotated[AsyncSession, Depends(get_session)]
+
+async def _request_session(
+    request: Request,
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> AsyncSession:
+    """The request's session, also parked on ``request.state`` so
+    ``api/route.py::CommittingRoute`` can commit it before the response is sent.
+    Read that module for why the commit cannot wait for dependency teardown."""
+    request.state.db_session = session
+    return session
+
+
+SessionDep = Annotated[AsyncSession, Depends(_request_session)]
 
 
 @dataclass

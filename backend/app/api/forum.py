@@ -10,6 +10,7 @@ from app.api.deps import (
     PageParamsDep,
     SessionDep,
 )
+from app.api.route import CommittingRoute
 from app.schemas.forum import (
     AttachmentOut,
     CommentCreate,
@@ -27,7 +28,7 @@ from app.schemas.pagination import Page
 from app.services import forum as forum_service
 
 # Handlers delegate to app.services.forum — no business logic here.
-router = APIRouter(prefix="/forum", tags=["forum"])
+router = APIRouter(prefix="/forum", tags=["forum"], route_class=CommittingRoute)
 
 
 @router.post("/attachments", response_model=AttachmentOut, status_code=201)

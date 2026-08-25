@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.api.deps import CurrentUserDep, SessionDep, rate_limit_analyze
+from app.api.route import CommittingRoute
 from app.core.config import settings
 from app.schemas.analysis import (
     AnalysisDetail,
@@ -12,7 +13,7 @@ from app.schemas.analysis import (
 from app.services import analysis as analysis_service
 
 # Handlers delegate to app.services.analysis — no business logic here.
-router = APIRouter(tags=["analysis"])
+router = APIRouter(tags=["analysis"], route_class=CommittingRoute)
 
 
 @router.post(

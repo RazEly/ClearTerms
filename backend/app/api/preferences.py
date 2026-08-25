@@ -1,6 +1,7 @@
 from fastapi import APIRouter
 
 from app.api.deps import CurrentUserDep, SessionDep
+from app.api.route import CommittingRoute
 from app.models import Preference
 from app.schemas.preferences import (
     PreferenceItem,
@@ -10,7 +11,7 @@ from app.schemas.preferences import (
 from app.services import preferences as preferences_service
 
 # Handlers delegate to app.services.preferences — no business logic here.
-router = APIRouter(prefix="/preferences", tags=["preferences"])
+router = APIRouter(prefix="/preferences", tags=["preferences"], route_class=CommittingRoute)
 
 
 def _response(prefs: list[Preference]) -> PreferencesResponse:

@@ -9,6 +9,7 @@ from app.api.deps import (
     rate_limit_send_message,
     rate_limit_start_conversation,
 )
+from app.api.route import CommittingRoute
 from app.schemas.messages import (
     ConversationCreate,
     ConversationDetail,
@@ -22,7 +23,7 @@ from app.schemas.pagination import Page
 from app.services import messages as messages_service
 
 # Handlers delegate to app.services.messages — no business logic here.
-router = APIRouter(prefix="/messages", tags=["messages"])
+router = APIRouter(prefix="/messages", tags=["messages"], route_class=CommittingRoute)
 
 
 @router.get("/unread", response_model=UnreadTotal)

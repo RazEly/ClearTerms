@@ -4,11 +4,12 @@ from fastapi import APIRouter, Depends
 from fastapi.security import OAuth2PasswordRequestForm
 
 from app.api.deps import SessionDep, rate_limit_login
+from app.api.route import CommittingRoute
 from app.schemas.auth import SignupRequest, TokenResponse
 from app.services import auth as auth_service
 
 # Handlers delegate to app.services.auth — no business logic here.
-router = APIRouter(prefix="/auth", tags=["auth"])
+router = APIRouter(prefix="/auth", tags=["auth"], route_class=CommittingRoute)
 
 
 @router.post("/signup", response_model=TokenResponse, status_code=201)

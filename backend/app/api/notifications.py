@@ -3,11 +3,12 @@
 from fastapi import APIRouter
 
 from app.api.deps import CurrentUserDep, PageParamsDep, SessionDep
+from app.api.route import CommittingRoute
 from app.schemas.notifications import MarkAllReadResponse, NotificationPage
 from app.services import notifications as notifications_service
 
 # Handlers delegate to app.services.notifications — no business logic here.
-router = APIRouter(prefix="/notifications", tags=["notifications"])
+router = APIRouter(prefix="/notifications", tags=["notifications"], route_class=CommittingRoute)
 
 
 @router.get("", response_model=NotificationPage)

@@ -1,0 +1,127 @@
+# Shared helpers for setup.sh and run.sh. Sourced, never executed — no shebang,
+# no `set -e` (the sourcing script owns its own error handling).
+#
+# Everything here concerns the repo-root .env, which Docker Compose reads
+# automatically and Git ignores. Compose expands every service in
+# docker-compose.yml even when only some are started, so the secrets below are
+# required for any compose invocation, not just a full `up`.
+
+# Required by docker-compose.yml — compose errors out if any is unset.
+COMPOSE_SECRETS=(CLEARTERMS_JWT_SECRET POSTGRES_PASSWORD MINIO_ROOT_PASSWORD)
+
+generate_secret() {
+    # 32 bytes as hex — the length docker-compose.yml and .env.example ask for.
+    if command -v openssl >/dev/null 2>&1; then
+        openssl rand -hex 32
+    else
+        # Minimal images ship neither openssl nor xxd reliably; od is in coreutils.
+        od -An -tx1 -N32 /dev/urandom | tr -d ' \n'
+    fi
+}
+
+compose_secret_is_set() {
+    local name="$1" value
+
+    # An explicitly exported value takes precedence over .env, just as it does
+    # for Docker Compose. An empty exported value is therefore still invalid.
+    if [[ -v "$name" ]]; then
+        [[ -n "${!name}" ]]
+        return
+    fi
+
+    [[ -f .env ]] || return 1
+    value="$(sed -n "s/^[[:space:]]*${name}[[:space:]]*=[[:space:]]*//p" .env | tail -n 1)"
+    value="${value%$'\r'}"
+    [[ -n "$value" && "$value" != '""' && "$value" != "''" ]]
+}
+
+check_compose_secrets() {
+    local missing=() name
+
+    for name in "${COMPOSE_SECRETS[@]}"; do
+        compose_secret_is_set "$name" || missing+=("$name")
+    done
+
+    if ((${#missing[@]})); then
+        printf 'Missing Docker Compose secret(s): %s\n' "${missing[*]}" >&2
+        printf 'Run ./setup.sh, or create the repo-root .env from .env.example and\n' >&2
+        printf 'set those values by hand:\n' >&2
+        printf '  cp -n .env.example .env\n' >&2
+        printf 'Generate each secret with: openssl rand -hex 32\n' >&2
+        return 1
+    fi
+}
+
+set_compose_env() {
+    local name="$1" value="$2"
+
+    # Replace an empty entry copied from .env.example. Callers pass generated hex
+    # or a hostname, so the value is safe to interpolate into this expression.
+    if [[ -f .env ]] && grep -qE "^[[:space:]]*${name}[[:space:]]*=" .env; then
+        # BSD sed (macOS) needs an argument to -i; GNU sed takes it joined.
+        if sed --version >/dev/null 2>&1; then
+            sed -i -E "s|^([[:space:]]*${name}[[:space:]]*=).*|\\1${value}|" .env
+        else
+            sed -i '' -E "s|^([[:space:]]*${name}[[:space:]]*=).*|\\1${value}|" .env
+        fi
+    else
+        printf '%s=%s\n' "$name" "$value" >> .env
+    fi
+}
+
+ensure_compose_secrets() {
+    # $1 is an optional adjective for the log line — dev mode calls its values
+    # development-only; setup.sh passes nothing.
+    local label="${1:-}"
+    local name value created=0
+
+    if [[ ! -f .env ]]; then
+        cp .env.example .env
+        created=1
+    fi
+
+    # Local secrets should not be readable by other users on the machine. This
+    # does not affect a caller-provided environment variable.
+    chmod 600 .env
+
+    for name in "${COMPOSE_SECRETS[@]}"; do
+        # Compose gives an exported variable precedence over .env. Do not
+        # silently generate a value that Compose would then ignore.
+        if [[ -v "$name" && -z "${!name}" ]]; then
+            printf 'Unset empty exported %s so .env can supply it.\n' "$name" >&2
+            return 1
+        fi
+
+        if ! compose_secret_is_set "$name"; then
+            value="$(generate_secret)"
+            set_compose_env "$name" "$value"
+            printf 'Generated %s%s in .env.\n' "${label:+$label }" "$name"
+        fi
+    done
+
+    if ((created)); then
+        printf 'Created .env from .env.example.\n'
+    fi
+}
+
+wait_for_backend() {
+    # Both run modes publish the backend on :8000. Waiting beats failing: compose
+    # returns before the app is serving, and a cold start also pulls the Ollama
+    # model that the backend is gated on.
+    local timeout="${1:-120}" waited=0
+
+    printf 'Waiting for the backend on :8000'
+    while ((waited < timeout)); do
+        if curl -sf -m 2 http://localhost:8000/health >/dev/null 2>&1; then
+            printf ' up\n'
+            return 0
+        fi
+        printf '.'
+        sleep 1
+        ((waited++)) || true
+    done
+
+    printf '\n'
+    printf 'Backend never answered on http://localhost:8000/health.\n' >&2
+    return 1
+}

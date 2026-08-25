@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
-# Start ClearTerms. Two modes:
+# Start ClearTerms. On a fresh machine run ./setup.sh first — it installs the
+# prerequisites, writes .env and seeds. This script is the everyday driver.
+#
+# Three modes:
 #   ./run.sh dev      infra in docker, backend + frontend on the host with hot
 #                     reload. Ollama runs on the host. Fast iteration. (default)
 #   ./run.sh docker   everything in containers (db, minio, ollama, backend,
@@ -14,87 +17,9 @@
 set -e
 cd "$(dirname "$0")"
 
-# Docker Compose expands every service in docker-compose.yml, even when dev mode
-# starts only db and minio. The repo-root .env is ignored by Git and Compose
-# reads it automatically. Dev mode creates secure, per-checkout values there so
-# a fresh clone starts without manual secret setup.
-compose_secret_is_set() {
-    local name="$1" value
-
-    # An explicitly exported value takes precedence over .env, just as it does
-    # for Docker Compose. An empty exported value is therefore still invalid.
-    if [[ -v "$name" ]]; then
-        [[ -n "${!name}" ]]
-        return
-    fi
-
-    [[ -f .env ]] || return 1
-    value="$(sed -n "s/^[[:space:]]*${name}[[:space:]]*=[[:space:]]*//p" .env | tail -n 1)"
-    value="${value%$'\r'}"
-    [[ -n "$value" && "$value" != '""' && "$value" != "''" ]]
-}
-
-check_compose_secrets() {
-    local required=(CLEARTERMS_JWT_SECRET POSTGRES_PASSWORD MINIO_ROOT_PASSWORD)
-    local missing=() name
-
-    for name in "${required[@]}"; do
-        compose_secret_is_set "$name" || missing+=("$name")
-    done
-
-    if ((${#missing[@]})); then
-        printf 'Missing Docker Compose secret(s): %s\n' "${missing[*]}" >&2
-        printf 'Create the repo-root .env from .env.example, then set those values.\n' >&2
-        printf '  cp -n .env.example .env\n' >&2
-        printf 'Generate each secret with: openssl rand -hex 32\n' >&2
-        return 1
-    fi
-}
-
-set_compose_secret() {
-    local name="$1" value="$2"
-
-    # Replace an empty entry copied from .env.example. Values generated here are
-    # hexadecimal, so they are safe to interpolate into this expression.
-    if grep -qE "^[[:space:]]*${name}[[:space:]]*=" .env; then
-        sed -i -E "s|^([[:space:]]*${name}[[:space:]]*=).*|\\1${value}|" .env
-    else
-        printf '%s=%s\n' "$name" "$value" >> .env
-    fi
-}
-
-ensure_dev_compose_secrets() {
-    local required=(CLEARTERMS_JWT_SECRET POSTGRES_PASSWORD MINIO_ROOT_PASSWORD)
-    local name value created=0
-
-    if [[ ! -f .env ]]; then
-        cp .env.example .env
-        created=1
-    fi
-
-    # Local secrets should not be readable by other users on the development
-    # machine. This does not affect a caller-provided environment variable.
-    chmod 600 .env
-
-    for name in "${required[@]}"; do
-        # Compose gives an exported variable precedence over .env. Do not
-        # silently generate a value that Compose would then ignore.
-        if [[ -v "$name" && -z "${!name}" ]]; then
-            printf 'Unset empty exported %s so dev mode can use .env.\n' "$name" >&2
-            return 1
-        fi
-
-        if ! compose_secret_is_set "$name"; then
-            value="$(openssl rand -hex 32)"
-            set_compose_secret "$name" "$value"
-            printf 'Generated development-only %s in .env.\n' "$name"
-        fi
-    done
-
-    if ((created)); then
-        printf 'Created .env with development-only Docker credentials.\n'
-    fi
-}
+# Shared .env handling and the backend health wait live here — setup.sh needs
+# the same helpers, and the sed that rewrites .env is not worth writing twice.
+. scripts/lib-common.sh
 
 mode="${1:-dev}"
 
@@ -131,22 +56,8 @@ seed)
         check_compose_secrets
     fi
 
-    # Works against either mode: both publish the backend on :8000. Waiting
-    # beats failing — `./run.sh docker` returns before the backend is serving,
-    # and a cold start also pulls the Ollama model.
-    printf 'Waiting for the backend on :8000'
-    for _ in $(seq 120); do
-        if curl -sf -m 2 http://localhost:8000/health >/dev/null 2>&1; then
-            backend_up=1
-            break
-        fi
-        printf '.'
-        sleep 1
-    done
-    printf '\n'
-
-    if [[ -z "${backend_up:-}" ]]; then
-        printf 'Backend never answered on http://localhost:8000/health.\n' >&2
+    # Works against either mode: both publish the backend on :8000.
+    if ! wait_for_backend 120; then
         printf 'Start the stack first: ./run.sh docker (or ./run.sh dev).\n' >&2
         exit 1
     fi
@@ -157,7 +68,7 @@ seed)
     ;;
 
 dev)
-    ensure_dev_compose_secrets
+    ensure_compose_secrets "development-only"
 
     trap 'kill 0' EXIT
 

@@ -113,36 +113,87 @@ Analysis is **preference-independent**:
 
 ## Running it
 
-On a machine that has never run ClearTerms:
+### First run, on a machine that has never run ClearTerms
 
 ```bash
 git clone https://github.com/razilai/ClearTerms.git
 cd ClearTerms
-./setup.sh          # prerequisites, .env, build, start, demo data
+./setup.sh
 ```
 
-`setup.sh` installs Docker and uv if they are missing, generates the secrets
-Compose needs, brings the whole stack up and seeds it with users, forum threads
-and direct messages. The first run takes about ten minutes — two image builds
-plus the Ollama model pull. It is safe to re-run.
+`setup.sh` is the **one-time** setup. It installs Docker and uv if they are
+missing, generates the secrets Compose needs into a gitignored `.env`, builds
+both images, starts the stack and seeds it with users, forum threads, direct
+messages and images. Expect about ten minutes — two image builds plus the Ollama
+model pull. It is safe to re-run, and it never overwrites a value `.env` already
+has.
 
-If anyone will browse the app from another machine, tell it which host to build
-image URLs from, or uploaded images render broken for them:
+Browsing the app on the same machine that runs it needs nothing further:
+**http://localhost:5173**, signing in as `maya.kessler@example.com` with password
+`clearterms-demo-1` (every seeded account shares it).
+
+### Every run after that
 
 ```bash
-./setup.sh --public-host 10.0.0.7      # this machine's hostname or IP
-```
-
-After that, one command:
-
-```bash
-./run.sh docker     # everything in containers
+./run.sh docker     # everything in containers — the normal way to start it
 ./run.sh dev        # backend + frontend on the host, hot reload
 ./run.sh seed       # re-seed a running stack
 ```
 
-Ports: **5173** serves the app and **9000** serves images from MinIO — open both
-in the firewall on a shared machine. Port 8000 stays internal.
+Do **not** run `setup.sh` again to restart — and do not run `run.sh docker` while
+`setup.sh` has just left the stack up, since it tears the stack down before
+starting it again.
+
+### Reaching it from another computer
+
+The app is served on **5173**, and the browser fetches images **directly** from
+MinIO on **9000** — that second port is the one people forget, and without it the
+pages load but every image is a broken frame.
+
+`PUBLIC_HOST` in `.env` is the host presigned image URLs are built from. The
+*browser* resolves them, so it has to name something the viewer can reach; empty
+means `localhost`, which is right only when the viewer is on the machine running
+the stack.
+
+**Over an SSH tunnel** — nothing exposed, no firewall rules, and the quickest way
+to look at a server install from a laptop. On the server:
+
+```bash
+cd ~/clearterms
+sed -i 's/^PUBLIC_HOST=.*/PUBLIC_HOST=localhost/' .env
+docker compose up -d backend      # recreates just that container, seconds
+```
+
+On the laptop, forwarding **both** ports:
+
+```bash
+ssh -i ~/.ssh/your_key \
+    -L 5173:localhost:5173 \
+    -L 9000:localhost:9000 \
+    user@server
+```
+
+Leave that session open and browse **http://localhost:5173**. Forwarding only
+5173 loads the app with no images; forwarding neither loads nothing at all. If
+`ssh` reports `bind: Address already in use`, a local stack already holds those
+ports — stop it with `docker compose stop`.
+
+**Exposed directly** — for teammates browsing without a tunnel. Set the host to
+one they can actually reach, which on a cloud VM is its *public* address, not the
+private NIC address `setup.sh` detects:
+
+```bash
+curl -s ifconfig.me                                  # the public IP
+sed -i 's/^PUBLIC_HOST=.*/PUBLIC_HOST=<that-ip>/' .env
+docker compose up -d backend
+```
+
+Then open **5173** and **9000** inbound in the firewall or cloud security group.
+Port 8000 stays internal either way — nginx proxies `/api` to the backend over
+the Compose network.
+
+Changing `PUBLIC_HOST` never needs a rebuild or a re-seed: presigned URLs are
+generated per request, so existing images start working immediately.
 
 ## Tech Stack
 

@@ -28,13 +28,12 @@ remain as context for controls already implemented.
      layer.
 
 3. **Finish abuse prevention.**
-   - Login and analysis are rate limited, but signup, attachment upload, forum
-     posting/commenting/voting, and related expensive paths are not.
-   - Add edge-level and application-level rate limits, per-user storage/usage
-     quotas, signup anti-automation and email verification.
-   - Stream uploads with an enforced byte limit instead of calling
-     `UploadFile.read()` before applying the limit; otherwise direct backend
-     access can exhaust process memory.
+   - [DONE] Application limits now cover signup, uploads, forum writes, votes,
+     direct messages, preferences, and read-state writes; attachments have
+     per-user byte/count quotas and the upload path streams to temporary storage
+     with an enforced byte cap.
+   - Add edge-level limits after the public TLS/proxy boundary exists, plus
+     signup anti-automation and email verification.
 
 4. **Make session credentials resistant to theft and revocable.**
    - The web JWT is in `localStorage` and is copied into extension storage;
@@ -68,8 +67,9 @@ remain as context for controls already implemented.
      bytes; Compose sets `CLEARTERMS_ENVIRONMENT=prod` and requires a secret.
 
 9. [DONE] **Introduce initial rate limiting.**
-   - The `rate_limits` table supplies fixed-window limits for login, analysis,
-     and direct messages. P0 item 3 extends this to remaining public writes.
+   - The `rate_limits` table supplies fixed-window limits for login, signup,
+     analysis, uploads, forum writes, direct messages, preferences, and
+     acknowledgement writes. P0 item 3 retains the edge-level controls.
 
 10. [DONE] **Emit structured logs.**
     - JSON logging is installed for application and Uvicorn loggers. P1 still

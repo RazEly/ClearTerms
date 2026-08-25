@@ -8,7 +8,7 @@ Key scheme: attachments/{attachment_id}/{variant}.{ext}
 """
 
 import asyncio
-from typing import Any
+from typing import Any, BinaryIO
 
 import boto3  # type: ignore[import-untyped]
 from botocore.config import Config  # type: ignore[import-untyped]
@@ -77,6 +77,22 @@ async def put_object(key: str, data: bytes, content_type: str) -> None:
         Key=key,
         Body=data,
         ContentType=content_type,
+    )
+
+
+async def put_file(key: str, file: BinaryIO, content_type: str) -> None:
+    """Upload a seekable file object without materializing it in application RAM."""
+    file.seek(0)
+    if _override is not None:
+        _override[key] = file.read()
+        return
+    client = _get_internal()
+    await asyncio.to_thread(
+        client.upload_fileobj,
+        file,
+        settings.s3_bucket,
+        key,
+        ExtraArgs={"ContentType": content_type},
     )
 
 

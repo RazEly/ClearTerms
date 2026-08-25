@@ -121,6 +121,16 @@ async def rate_limit_login(ip: ClientIpDep) -> None:
     )
 
 
+async def rate_limit_signup(ip: ClientIpDep) -> None:
+    """Throttle unauthenticated account creation by client IP."""
+    await rate_limit_service.enforce(
+        "signup",
+        ip,
+        settings.rate_limit_signup_max,
+        settings.rate_limit_signup_window_seconds,
+    )
+
+
 async def rate_limit_analyze(user: CurrentUserDep) -> None:
     """Throttle /analyze by user — caps expensive LLM calls (cost/DoS)."""
     await rate_limit_service.enforce(
@@ -153,4 +163,50 @@ async def rate_limit_start_conversation(user: CurrentUserDep) -> None:
         str(user.id),
         settings.rate_limit_conversation_max,
         settings.rate_limit_conversation_window_seconds,
+    )
+
+
+async def _rate_limit_user(scope: str, user: User, maximum: int, window: int) -> None:
+    await rate_limit_service.enforce(scope, str(user.id), maximum, window)
+
+
+async def rate_limit_upload(user: CurrentUserDep) -> None:
+    await _rate_limit_user(
+        "upload", user, settings.rate_limit_upload_max, settings.rate_limit_upload_window_seconds
+    )
+
+
+async def rate_limit_post(user: CurrentUserDep) -> None:
+    await _rate_limit_user(
+        "post", user, settings.rate_limit_post_max, settings.rate_limit_post_window_seconds
+    )
+
+
+async def rate_limit_comment(user: CurrentUserDep) -> None:
+    await _rate_limit_user(
+        "comment", user, settings.rate_limit_comment_max, settings.rate_limit_comment_window_seconds
+    )
+
+
+async def rate_limit_vote(user: CurrentUserDep) -> None:
+    await _rate_limit_user(
+        "vote", user, settings.rate_limit_vote_max, settings.rate_limit_vote_window_seconds
+    )
+
+
+async def rate_limit_forum_mutation(user: CurrentUserDep) -> None:
+    await _rate_limit_user(
+        "forum_mutation",
+        user,
+        settings.rate_limit_forum_mutation_max,
+        settings.rate_limit_forum_mutation_window_seconds,
+    )
+
+
+async def rate_limit_state_write(user: CurrentUserDep) -> None:
+    await _rate_limit_user(
+        "state_write",
+        user,
+        settings.rate_limit_state_write_max,
+        settings.rate_limit_state_write_window_seconds,
     )

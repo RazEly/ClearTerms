@@ -95,6 +95,10 @@ export function getAttachment(attachmentId: number): Promise<AttachmentOut> {
   return request<AttachmentOut>(`/forum/attachments/${attachmentId}`)
 }
 
+export function cancelAttachment(attachmentId: number): Promise<void> {
+  return request<void>(`/forum/attachments/${attachmentId}`, { method: 'DELETE' })
+}
+
 export function addCommentWithAttachments(
   postId: number,
   body: string,

@@ -8,6 +8,7 @@ from app.api.deps import (
     SessionDep,
     rate_limit_send_message,
     rate_limit_start_conversation,
+    rate_limit_state_write,
 )
 from app.schemas.messages import (
     ConversationCreate,
@@ -95,7 +96,11 @@ async def send_message(
     )
 
 
-@router.post("/conversations/{conversation_id}/read", response_model=MarkReadResponse)
+@router.post(
+    "/conversations/{conversation_id}/read",
+    response_model=MarkReadResponse,
+    dependencies=[Depends(rate_limit_state_write)],
+)
 async def mark_read(
     conversation_id: int, session: SessionDep, user: CurrentUserDep
 ) -> MarkReadResponse:

@@ -65,6 +65,14 @@ class TooManyAttachmentsError(DomainError):
         self.detail = detail
 
 
+class AttachmentQuotaExceededError(DomainError):
+    """An upload would exceed the caller's attachment count or byte quota."""
+
+    def __init__(self, detail: str = "attachment storage quota exceeded") -> None:
+        super().__init__(detail)
+        self.detail = detail
+
+
 class RateLimitError(DomainError):
     """Caller exceeded a request-rate limit for an endpoint.
 

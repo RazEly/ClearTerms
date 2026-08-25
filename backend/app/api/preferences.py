@@ -1,6 +1,6 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
-from app.api.deps import CurrentUserDep, SessionDep
+from app.api.deps import CurrentUserDep, SessionDep, rate_limit_state_write
 from app.models import Preference
 from app.schemas.preferences import (
     PreferenceItem,
@@ -26,7 +26,9 @@ async def get_preferences(
     return _response(await preferences_service.get_preferences(session, user.id))
 
 
-@router.put("", response_model=PreferencesResponse)
+@router.put(
+    "", response_model=PreferencesResponse, dependencies=[Depends(rate_limit_state_write)]
+)
 async def update_preferences(
     body: PreferencesUpdate, session: SessionDep, user: CurrentUserDep
 ) -> PreferencesResponse:

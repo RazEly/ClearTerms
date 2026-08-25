@@ -49,6 +49,72 @@ async def test_upload_attachment_returns_pending(
     assert body["id"] == attachment_id
 
 
+async def test_upload_enforces_per_user_attachment_count_quota(
+    committing_client: httpx.AsyncClient,
+    fake_storage: dict,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "max_user_attachments", 1)
+    headers = await signup_headers(committing_client, "quota-count@example.com")
+    first = await committing_client.post(
+        "/forum/attachments", files={"file": ("one.png", _TINY_PNG, "image/png")}, headers=headers
+    )
+    second = await committing_client.post(
+        "/forum/attachments", files={"file": ("two.png", _TINY_PNG, "image/png")}, headers=headers
+    )
+    assert first.status_code == 201, first.text
+    assert second.status_code == 507
+
+
+async def test_upload_enforces_per_user_attachment_byte_quota(
+    committing_client: httpx.AsyncClient,
+    fake_storage: dict,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "max_user_attachment_bytes", len(_TINY_PNG) - 1)
+    headers = await signup_headers(committing_client, "quota-bytes@example.com")
+    response = await committing_client.post(
+        "/forum/attachments", files={"file": ("image.png", _TINY_PNG, "image/png")}, headers=headers
+    )
+    assert response.status_code == 507
+
+
+async def test_cancel_unlinked_attachment_releases_it(
+    committing_client: httpx.AsyncClient,
+    fake_storage: dict,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "max_user_attachments", 1)
+    headers = await signup_headers(committing_client, "cancel@example.com")
+    attachment_id, _ = await _upload_png(committing_client, headers)
+    cancelled = await committing_client.delete(
+        f"/forum/attachments/{attachment_id}", headers=headers
+    )
+    missing = await committing_client.get(f"/forum/attachments/{attachment_id}", headers=headers)
+    replacement = await committing_client.post(
+        "/forum/attachments", files={"file": ("replacement.png", _TINY_PNG, "image/png")}, headers=headers
+    )
+    assert cancelled.status_code == 204, cancelled.text
+    assert missing.status_code == 404
+    assert replacement.status_code == 201, replacement.text
+
+
+async def test_cannot_cancel_an_attachment_after_it_is_linked(
+    committing_client: httpx.AsyncClient,
+    fake_storage: dict,
+) -> None:
+    headers = await signup_headers(committing_client, "cancel-linked@example.com")
+    attachment_id, _ = await _upload_png(committing_client, headers)
+    post = await committing_client.post(
+        "/forum/posts", json={**POST_BODY, "attachment_ids": [attachment_id]}, headers=headers
+    )
+    cancelled = await committing_client.delete(
+        f"/forum/attachments/{attachment_id}", headers=headers
+    )
+    assert post.status_code == 201, post.text
+    assert cancelled.status_code == 404
+
+
 async def test_poll_attachment_becomes_ready(
     committing_client: httpx.AsyncClient,
     fake_storage: dict,

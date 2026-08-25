@@ -21,6 +21,9 @@ class Settings(BaseSettings):
 
     # Root log level; logs are emitted as JSON (see core/logging.py).
     log_level: str = "INFO"
+    # Each readiness dependency gets this bounded budget. Readiness is polled by
+    # infrastructure, so a hung provider must not tie up request workers.
+    readiness_timeout_seconds: float = 3.0
 
     # Dev default; set CLEARTERMS_DATABASE_URL in production. Must be an async
     # driver URL (asyncpg) — the engine and Alembic env both run async.

@@ -80,6 +80,16 @@ async def put_object(key: str, data: bytes, content_type: str) -> None:
     )
 
 
+async def check_ready(timeout_seconds: float) -> None:
+    """Verify object storage can access the configured bucket within a deadline."""
+    if _override is not None:
+        return
+    await asyncio.wait_for(
+        asyncio.to_thread(_get_internal().head_bucket, Bucket=settings.s3_bucket),
+        timeout=timeout_seconds,
+    )
+
+
 async def put_file(key: str, file: BinaryIO, content_type: str) -> None:
     """Upload a seekable file object without materializing it in application RAM."""
     file.seek(0)

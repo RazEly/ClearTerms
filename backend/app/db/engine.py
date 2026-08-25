@@ -2,7 +2,6 @@
 
 from collections.abc import AsyncIterator
 
-from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.config import settings
@@ -23,17 +22,6 @@ engine = create_async_engine(
     },
 )
 SessionFactory = async_sessionmaker(engine, expire_on_commit=False)
-
-
-async def init_db() -> None:
-    """Verify the database is reachable at startup.
-
-    Schema is owned by Alembic (``alembic upgrade head``), run as a deploy step —
-    not created here. This only opens a connection so lifespan fails fast if the
-    database is down rather than 500ing on the first request.
-    """
-    async with engine.connect() as conn:
-        await conn.execute(text("SELECT 1"))
 
 
 async def get_session() -> AsyncIterator[AsyncSession]:

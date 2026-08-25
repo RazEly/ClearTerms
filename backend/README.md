@@ -25,8 +25,10 @@ core  (shared by all; imports from none of the above)
 
 ### `app/main.py`
 
-FastAPI app entrypoint. Mounts `/health` and the `api` routers, and owns the
-lifespan hook (logging setup, `init_db`, analysis-queue start/stop).
+FastAPI app entrypoint. Mounts `/health` (process liveness), `/ready`
+(database, object-storage and model-provider readiness), and the `api` routers.
+Its lifespan owns logging and analysis-queue start/stop; dependency outages do
+not block liveness startup.
 
 ### `app/api/`
 
@@ -73,7 +75,7 @@ examples here.
 
 Persistence layer. Engine/session setup and data access. **Accessed only
 through services** — api routes never touch the db directly. PostgreSQL, with
-Alembic migrations (`alembic upgrade head`); `init_db` only pings at startup.
+Alembic migrations (`alembic upgrade head`).
 
 ### `app/models/`
 
@@ -115,4 +117,6 @@ uv run uvicorn app.main:app --reload
 defaults) — fill only what you override. `cp -n` never clobbers an existing
 `.env`.
 
-Health check: `GET http://localhost:8000/health` → `{"status": "ok"}`.
+Liveness: `GET http://localhost:8000/health` → `{"status": "ok"}`.
+Readiness: `GET http://localhost:8000/ready` returns 200 only when the database,
+object store and configured model provider are reachable; otherwise it returns 503.

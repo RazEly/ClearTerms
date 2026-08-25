@@ -92,10 +92,10 @@ remain as context for controls already implemented.
    - Run migrations as a one-shot release job and make application containers
      serve only after that job succeeds.
 
-3. **Implement liveness and readiness correctly.**
-   - `/health` always returns OK. Keep it as liveness, and add readiness that
-     checks database connectivity plus required object storage/model provider
-     dependencies with bounded timeouts.
+3. [DONE] **Implement liveness and readiness correctly.**
+   - `/health` is process liveness; `/ready` checks database connectivity plus
+     object storage and the configured model provider in parallel with bounded
+     timeouts. Dependency outages no longer block liveness startup.
 
 4. **Establish secrets, backup, and disaster-recovery controls.**
    - Use a managed secret store, least-privilege database/S3 credentials, and

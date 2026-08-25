@@ -1,0 +1,91 @@
+"""Dependency-aware readiness checks for the service process.
+
+Liveness is intentionally separate: a running process must not be restarted
+because a dependency has a transient outage. Readiness says whether this
+instance can currently serve its core product operations.
+"""
+
+import asyncio
+import json
+import logging
+import urllib.error
+import urllib.parse
+import urllib.request
+from collections.abc import Awaitable, Callable
+
+from sqlalchemy import text
+
+from app.core import storage
+from app.core.config import settings
+from app.db.engine import engine
+
+logger = logging.getLogger(__name__)
+
+_OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models/"
+
+
+async def _database() -> None:
+    async with engine.connect() as conn:
+        await conn.execute(text("SELECT 1"))
+
+
+async def _storage() -> None:
+    await storage.check_ready(settings.readiness_timeout_seconds)
+
+
+def _ollama_probe() -> None:
+    """Require both a reachable Ollama daemon and the configured model."""
+    url = f"{settings.ollama_base_url.rstrip('/')}/api/tags"
+    with urllib.request.urlopen(url, timeout=settings.readiness_timeout_seconds) as response:
+        payload = response.read().decode("utf-8")
+    models = json.loads(payload).get("models", [])
+    if not any(model.get("name") == settings.agent_model for model in models):
+        raise RuntimeError(f"configured model {settings.agent_model!r} is unavailable")
+
+
+def _openrouter_probe() -> None:
+    """Check that the configured OpenRouter credential may access this model."""
+    slug = urllib.parse.quote(settings.agent_model, safe="")
+    request = urllib.request.Request(
+        f"{_OPENROUTER_MODELS_URL}{slug}",
+        headers={"Authorization": f"Bearer {settings.openrouter_api_key.get_secret_value()}"},
+    )
+    with urllib.request.urlopen(request, timeout=settings.readiness_timeout_seconds):
+        pass
+
+
+async def _model_provider() -> None:
+    probe = _openrouter_probe if settings.use_openrouter else _ollama_probe
+    await asyncio.to_thread(probe)
+
+
+async def _check(
+    name: str, check: Callable[[], Awaitable[None]]
+) -> tuple[str, str]:
+    """Run one dependency check with a caller-visible timeout and opaque failure."""
+    try:
+        await asyncio.wait_for(check(), timeout=settings.readiness_timeout_seconds)
+    except (
+        TimeoutError,
+        OSError,
+        RuntimeError,
+        ValueError,
+        urllib.error.URLError,
+    ):
+        logger.warning("readiness check failed: %s", name, exc_info=True)
+        return name, "unavailable"
+    except Exception:
+        logger.exception("unexpected readiness check failure: %s", name)
+        return name, "unavailable"
+    return name, "ok"
+
+
+async def check() -> tuple[bool, dict[str, str]]:
+    """Return dependency statuses and whether this instance is ready for traffic."""
+    results = await asyncio.gather(
+        _check("database", _database),
+        _check("storage", _storage),
+        _check("model_provider", _model_provider),
+    )
+    checks = dict(results)
+    return all(status == "ok" for status in checks.values()), checks

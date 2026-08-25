@@ -237,6 +237,31 @@ def _finding(category: ClauseCategory, score: int, evidence: str) -> Finding:
     )
 
 
+def test_finding_coerces_numeric_string_score_from_tool_arguments() -> None:
+    finding = Finding.model_validate(
+        {
+            "category": "arbitration",
+            "evidence": "binding arbitration",
+            "score": "2",
+            "explanation": "Requires arbitration.",
+        }
+    )
+    assert finding.score == 2
+
+
+@pytest.mark.parametrize("score", ["0", "3", " 1", "1.0"])
+def test_finding_rejects_noncanonical_numeric_string_scores(score: str) -> None:
+    with pytest.raises(ValueError):
+        Finding.model_validate(
+            {
+                "category": "arbitration",
+                "evidence": "binding arbitration",
+                "score": score,
+                "explanation": "Requires arbitration.",
+            }
+        )
+
+
 def _stub_classify(
     monkeypatch: pytest.MonkeyPatch, per_chunk: list[list[Finding]]
 ) -> list[str]:

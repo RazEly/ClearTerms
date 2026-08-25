@@ -2,7 +2,7 @@ from datetime import datetime
 from enum import StrEnum
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from app.core.config import settings
 
@@ -82,6 +82,21 @@ class Finding(BaseModel):
     evidence: str
     score: Literal[1, 2]
     explanation: str
+
+    @field_validator("score", mode="before")
+    @classmethod
+    def coerce_numeric_string_score(cls, value: object) -> object:
+        """Accept OpenAI-compatible tool arguments that encode JSON numbers as strings.
+
+        The model-facing JSON Schema remains an integer enum, and the final
+        ``Literal`` validation below still rejects everything except 1 and 2.
+        Some OpenRouter providers nevertheless return tool-call arguments such
+        as ``{\"score\": \"1\"}``; accepting only those exact strings avoids a
+        needless failed retry and lets the otherwise valid finding through.
+        """
+        if isinstance(value, str) and value in {"1", "2"}:
+            return int(value)
+        return value
 
 
 class ChunkFindings(BaseModel):

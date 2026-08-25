@@ -10,6 +10,7 @@ COMPOSE = (ROOT / "docker-compose.yml").read_text()
 GPU_COMPOSE = (ROOT / "docker-compose.gpu.yml").read_text()
 DEPLOY_SCRIPT = (ROOT / "scripts" / "deploy-vm.sh").read_text()
 BACKEND_DOCKERFILE = (ROOT / "backend" / "Dockerfile").read_text()
+RUN_SCRIPT = (ROOT / "run.sh").read_text()
 
 pytestmark = pytest.mark.system
 
@@ -57,3 +58,12 @@ def test_deploy_script_exposes_explicit_cpu_and_gpu_modes() -> None:
     assert "gpu)" in DEPLOY_SCRIPT
     assert "cpu)" in DEPLOY_SCRIPT
     assert "compose_files+=(-f docker-compose.gpu.yml)" in DEPLOY_SCRIPT
+
+
+def test_host_dev_mode_reuses_compose_credentials() -> None:
+    """Host Uvicorn must not fall back to a different DB/MinIO password."""
+    assert "compose_service_env db POSTGRES_PASSWORD" in RUN_SCRIPT
+    assert "compose_service_env minio MINIO_ROOT_USER" in RUN_SCRIPT
+    assert "compose_service_env minio MINIO_ROOT_PASSWORD" in RUN_SCRIPT
+    assert "CLEARTERMS_DATABASE_URL" in RUN_SCRIPT
+    assert "CLEARTERMS_S3_SECRET_KEY" in RUN_SCRIPT

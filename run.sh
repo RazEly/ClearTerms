@@ -21,6 +21,22 @@ cd "$(dirname "$0")"
 # the same helpers, and the sed that rewrites .env is not worth writing twice.
 . scripts/lib-common.sh
 
+compose_service_env() {
+    # The host backend in dev mode must use the same credentials as the two
+    # Compose services. Ask Compose for its fully resolved configuration so
+    # this works with defaults, .env overrides, and exported overrides alike.
+    docker compose config --format json | python3 -c '
+import json
+import sys
+
+service, key = sys.argv[1:]
+value = json.load(sys.stdin)["services"][service]["environment"][key]
+if not isinstance(value, str):
+    raise TypeError(f"{service}.{key} is not a string")
+sys.stdout.write(value)
+' "$1" "$2"
+}
+
 mode="${1:-dev}"
 
 case "$mode" in
@@ -83,6 +99,19 @@ dev)
 
     # Ensure Postgres + MinIO are up (idempotent; skips if already healthy).
     docker compose up -d db minio
+
+    # In dev mode the backend runs on the host while its dependencies run in
+    # Compose. Resolve credentials from Compose rather than relying on the
+    # backend's standalone defaults, which would otherwise diverge after a
+    # local .env override or an existing database volume is reused.
+    db_password="$(compose_service_env db POSTGRES_PASSWORD)"
+    db_password_encoded="$(
+        printf %s "$db_password" |
+            python3 -c 'import sys, urllib.parse; print(urllib.parse.quote(sys.stdin.read(), safe=""))'
+    )"
+    export CLEARTERMS_DATABASE_URL="postgresql+asyncpg://clearterms:${db_password_encoded}@localhost:5432/clearterms"
+    export CLEARTERMS_S3_ACCESS_KEY="$(compose_service_env minio MINIO_ROOT_USER)"
+    export CLEARTERMS_S3_SECRET_KEY="$(compose_service_env minio MINIO_ROOT_PASSWORD)"
 
     # Create the bucket if it doesn't exist yet.
     docker compose run --rm createbucket

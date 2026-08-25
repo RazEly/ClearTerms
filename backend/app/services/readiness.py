@@ -21,7 +21,9 @@ from app.db.engine import engine
 
 logger = logging.getLogger(__name__)
 
-_OPENROUTER_MODELS_URL = "https://openrouter.ai/api/v1/models/"
+# OpenRouter's single-model API uses the singular ``/model/{author}/{slug}``
+# route. ``/models`` lists all models; appending a slug to it returns 404.
+_OPENROUTER_MODEL_URL = "https://openrouter.ai/api/v1/model/"
 
 
 async def _database() -> None:
@@ -44,12 +46,15 @@ def _ollama_probe() -> None:
 
 
 def _openrouter_probe() -> None:
-    """Check that the configured OpenRouter credential may access this model."""
-    slug = urllib.parse.quote(settings.agent_model, safe="")
-    request = urllib.request.Request(
-        f"{_OPENROUTER_MODELS_URL}{slug}",
-        headers={"Authorization": f"Bearer {settings.openrouter_api_key.get_secret_value()}"},
-    )
+    """Check that OpenRouter currently publishes the configured model.
+
+    Model metadata is public, so this avoids consuming an inference request or
+    sending a credential merely to establish that the configured slug resolves.
+    Keep the provider/model separator (and optional ``:variant`` suffix) in
+    the path: OpenRouter routes this endpoint as ``/model/{author}/{slug}``.
+    """
+    slug = urllib.parse.quote(settings.agent_model, safe="/:")
+    request = urllib.request.Request(f"{_OPENROUTER_MODEL_URL}{slug}")
     with urllib.request.urlopen(request, timeout=settings.readiness_timeout_seconds):
         pass
 

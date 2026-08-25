@@ -6,26 +6,24 @@ remain as context for controls already implemented.
 
 ## P0 — public-launch blockers (security and privacy)
 
-1. **Make storage and attachments private.**
-   - `createbucket` makes `clearterms-media` anonymously downloadable. This
-     exposes every object directly, including direct-message attachments.
-   - `GET /forum/attachments/{id}` authorizes only that the caller is logged
-     in; it does not verify ownership, forum visibility, or participation in
-     the conversation containing the attachment. Sequential IDs are enumerable.
-   - Make the bucket private, restrict MinIO/S3 to the backend, and issue
-     short-lived URLs only after object-level authorization. Add integration
-     tests for cross-user and cross-conversation attachment access.
+1. [DONE] **Make storage and attachments private.**
+   - The Compose bucket policy is private and MinIO is loopback-only. The API
+     returns short-lived presigned URLs only after attachment authorization;
+     direct-message participants, post readers, and upload owners are checked.
+   - Security regressions cover cross-user upload theft and attachment/message
+     enumeration. A future public deployment still needs HTTPS S3 URLs.
 
 2. **Put the public app behind TLS and isolate internal services.**
-   - Compose currently publishes PostgreSQL (`5432`), MinIO API/console
-     (`9000`/`9001`), Ollama (`11434`), and the backend (`8000`) on host
-     interfaces. Only the HTTPS edge should be public.
+   - Compose binds PostgreSQL (`5432`), MinIO API/console (`9000`/`9001`),
+     Ollama (`11434`), the backend (`8000`), and the web app (`5173`) to VM
+     loopback for the private SSH-tunnel workflow. Only the HTTPS edge should
+     be public if this becomes a public service.
    - Deploy a reverse proxy/load balancer with managed certificates, HTTP→HTTPS
      redirect, secure headers, and appropriate request limits. Use HTTPS for
      public S3 URLs too.
-   - Bind operational services to the internal Docker network (or localhost
-     only when needed for administration); firewall them at the infrastructure
-     layer.
+   - Keep operational services on the internal Docker network (or localhost
+     only when needed for administration) and firewall them at the
+     infrastructure layer.
 
 3. **Finish abuse prevention.**
    - [DONE] Application limits now cover signup, uploads, forum writes, votes,
@@ -63,8 +61,9 @@ remain as context for controls already implemented.
      address; otherwise all proxied users share one login bucket.
 
 8. [DONE] **Reject unsafe production JWT secrets.**
-   - Non-dev startup now refuses the default secret and any secret under 32
-     bytes; Compose sets `CLEARTERMS_ENVIRONMENT=prod` and requires a secret.
+   - Non-dev startup refuses the application default secret and any secret
+     under 32 bytes. Compose supplies a committed 32-byte local default for
+     zero-setup private use; replace it before any public deployment.
 
 9. [DONE] **Introduce initial rate limiting.**
    - The `rate_limits` table supplies fixed-window limits for login, signup,
@@ -86,11 +85,9 @@ remain as context for controls already implemented.
      persistence, retries, idempotency, dead-letter handling, and status
      visibility. Schedule the existing orphan-attachment sweep.
 
-2. **Separate database migrations from web startup.**
-   - `alembic upgrade head` runs in the backend container command. Multiple
-     replicas can race during deployment.
-   - Run migrations as a one-shot release job and make application containers
-     serve only after that job succeeds.
+2. [DONE] **Separate database migrations from web startup.**
+   - The one-shot Compose `migrate` service uses the same backend image and the
+     API waits for it to complete successfully before starting.
 
 3. [DONE] **Implement liveness and readiness correctly.**
    - `/health` is process liveness; `/ready` checks database connectivity plus
@@ -127,15 +124,15 @@ remain as context for controls already implemented.
 ## P2 — quality, testing, and maintainability
 
 1. **Cover the frontend and extension with tests.**
-   - There are no frontend component/browser tests and no extension tests.
-     Add unit/component coverage plus authenticated browser E2E tests for core
-     web and extension flows, uploads, failures, and deep links.
+   - There are no frontend component/browser tests and no extension behavior
+     tests. Add unit/component coverage plus authenticated browser E2E tests
+     for core web and extension flows, uploads, failures, and deep links.
 
 2. **Make CI match the release surface.**
-   - CI currently validates backend and frontend, but does not typecheck/build
-     the extension or package it for release.
-   - Add extension gates, Compose/staging smoke tests, migration checks,
-     security/secrets/dependency/image scanning, coverage reporting, and a
+   - [DONE] CI typechecks and builds the extension, validates both CPU/GPU
+     Compose renderings, and builds backend/frontend images.
+   - Add staging smoke tests, migration execution, security/secrets/dependency
+     and image scanning, coverage reporting, packaging for release, and a
      controlled deployment/promotion pipeline.
 
 3. **Introduce LLM quality and safety gates.**
@@ -146,10 +143,9 @@ remain as context for controls already implemented.
      model performance.
 
 4. **Resolve documentation drift.**
-   - Update README/CLAUDE/nginx comments to match the actual queue, logging,
-     CI, and extension behavior. In particular, CI does not currently run the
-     documented Vitest/extension-zip gates, and nginx still says the queue is
-     stubbed.
+   - Keep README, CLAUDE, nginx comments, and deployment instructions aligned
+     with the queue, logging, CI, and extension behavior as the release process
+     evolves.
 
 5. **Optimize the frontend delivery path.**
    - The production build reports a >500 KB JavaScript chunk. Add route-level

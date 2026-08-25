@@ -1,14 +1,37 @@
+x-backend-environment: &backend-environment
+  # Committed high-entropy defaults make a private/local stack runnable without
+  # setup. Export a value or add it to .env later to override it; never expose
+  # these known defaults on a public network.
+  CLEARTERMS_ENVIRONMENT: prod
+  CLEARTERMS_JWT_SECRET: ${CLEARTERMS_JWT_SECRET:-affe3ee7d8dddea3d39d547d46afab7f42e84196f9ea63f5fa999b7280ba762a}
+  # Reach the db service by name; container-to-container, so port 5432 not localhost.
+  # Password uses the same overridable default as the db service below.
+  CLEARTERMS_DATABASE_URL: postgresql+asyncpg://clearterms:${POSTGRES_PASSWORD:-e59ca8aa45f2e412dd383da4392dc77c9a9381184d21c15467d9000d8ee2c59b}@db:5432/clearterms
+  # Reach Ollama by service name now that it runs in the compose graph.
+  CLEARTERMS_OLLAMA_BASE_URL: http://ollama:11434
+  # MinIO — internal endpoint for backend put/get; public endpoint for presigned URLs.
+  # The browser reaches this through its local SSH tunnel.
+  CLEARTERMS_S3_ENDPOINT_URL: http://minio:9000
+  CLEARTERMS_S3_PUBLIC_ENDPOINT_URL: http://localhost:9000
+  # Use the MinIO root creds explicitly — don't fall through to config.py defaults.
+  CLEARTERMS_S3_ACCESS_KEY: ${MINIO_ROOT_USER:-clearterms}
+  CLEARTERMS_S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-4101fa0c2fbcc934251052f7e280cc0b8655837e1e95825703d8307ed2dde5dd}
+
+# Both the migration job and API process use this one locally-built image. The
+# migration service deliberately has no build block: a full `compose up --build`
+# builds it once through `backend`, then starts the one-shot job from that image.
+x-backend-image: &backend-image clearterms-backend:local
+
 services:
   db:
     image: postgres:16
     restart: unless-stopped
     environment:
       POSTGRES_USER: clearterms
-      # Required — no dev default. Supplied from repo-root .env / host env.
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD (e.g. openssl rand -hex 32)}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-e59ca8aa45f2e412dd383da4392dc77c9a9381184d21c15467d9000d8ee2c59b}
       POSTGRES_DB: clearterms
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -24,11 +47,10 @@ services:
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-clearterms}
-      # Required — no dev default. Supplied from repo-root .env / host env.
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD (e.g. openssl rand -hex 32)}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-4101fa0c2fbcc934251052f7e280cc0b8655837e1e95825703d8307ed2dde5dd}
     ports:
-      - "9000:9000"   # S3 API (presigned URLs hit this from the browser)
-      - "9001:9001"   # MinIO console — http://localhost:9001
+      - "127.0.0.1:9000:9000"   # S3 API (presigned URLs hit this through SSH)
+      - "127.0.0.1:9001:9001"   # MinIO console (optional SSH tunnel)
     volumes:
       - minio_data:/data
     healthcheck:
@@ -39,18 +61,19 @@ services:
 
   createbucket:
     image: minio/mc:RELEASE.2025-08-13T08-35-41Z
+    restart: "no"
     depends_on:
       minio:
         condition: service_healthy
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-clearterms}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set MINIO_ROOT_PASSWORD (e.g. openssl rand -hex 32)}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-4101fa0c2fbcc934251052f7e280cc0b8655837e1e95825703d8307ed2dde5dd}
     # Alias uses the same creds as the server so the bucket setup authenticates.
     entrypoint: >
       /bin/sh -c "
         mc alias set local http://minio:9000 \"$$MINIO_ROOT_USER\" \"$$MINIO_ROOT_PASSWORD\" &&
         mc mb --ignore-existing local/clearterms-media &&
-        mc anonymous set download local/clearterms-media
+        mc anonymous set none local/clearterms-media
       "
 
   ollama:
@@ -58,7 +81,7 @@ services:
     image: ollama/ollama@sha256:b88c73ace3e115f8ec53dc8761ae1c0aabfa675406e3681786b98757ce050f42
     restart: unless-stopped
     ports:
-      - "11434:11434"
+      - "127.0.0.1:11434:11434"
     volumes:
       - ollama_data:/root/.ollama
     healthcheck:
@@ -67,18 +90,8 @@ services:
       timeout: 3s
       retries: 10
 
-    # GPU passthrough (NVIDIA): uncomment to run the model on GPU instead of CPU.
-    # Needs a GPU VM size (Azure NC/ND/NV) plus the NVIDIA driver and Container
-    # Toolkit on the host — otherwise compose fails with 'could not select device
-    # driver "nvidia"'. The group VM (Standard_E4ads_v5) has no GPU, so this stays
-    # commented; CPU works out of the box and is fine for the 0.5B model.
-    # deploy:
-    #   resources:
-    #     reservations:
-    #       devices:
-    #         - driver: nvidia
-    #           count: all
-    #           capabilities: [gpu]
+    # CPU-compatible by default. `docker-compose.gpu.yml` adds the NVIDIA
+    # device reservation when the deployment target has a supported GPU.
 
   # One-shot: pull the model the agent uses (must match backend agent_model /
   # model_version in app/core/config.py). Bump both when you change the model.
@@ -87,6 +100,7 @@ services:
   # reach it via the exposed :11434.
   ollama-pull:
     image: ollama/ollama@sha256:b88c73ace3e115f8ec53dc8761ae1c0aabfa675406e3681786b98757ce050f42
+    restart: "no"
     depends_on:
       ollama:
         condition: service_healthy
@@ -94,34 +108,33 @@ services:
       OLLAMA_HOST: http://ollama:11434
     entrypoint: ["sh", "-c", "ollama pull qwen2.5:0.5b"]
 
+  # One-shot schema gate. Keeping migrations out of the web process makes a
+  # failed migration visible and prevents multiple backend replicas racing it.
+  migrate:
+    image: *backend-image
+    restart: "no"
+    environment: *backend-environment
+    command: ["uv", "run", "--no-sync", "alembic", "upgrade", "head"]
+    depends_on:
+      db:
+        condition: service_healthy
+
   backend:
+    image: *backend-image
     build:
       context: ./backend
       dockerfile: Dockerfile
     restart: unless-stopped
-    environment:
-      # Real deployment: hardens startup (see core/config.py::_guard_prod_secrets),
-      # which forces a real JWT secret below.
-      CLEARTERMS_ENVIRONMENT: prod
-      # Supplied from the host env / repo-root .env, never baked into the image.
-      # >=32 bytes; generate with: openssl rand -hex 32. Compose errors if unset.
-      CLEARTERMS_JWT_SECRET: ${CLEARTERMS_JWT_SECRET:?set CLEARTERMS_JWT_SECRET (>=32 bytes, e.g. openssl rand -hex 32)}
-      # Reach the db service by name; container-to-container, so port 5432 not localhost.
-      # Password comes from the same POSTGRES_PASSWORD the db service requires.
-      CLEARTERMS_DATABASE_URL: postgresql+asyncpg://clearterms:${POSTGRES_PASSWORD}@db:5432/clearterms
-      # Reach Ollama by service name now that it runs in the compose graph.
-      CLEARTERMS_OLLAMA_BASE_URL: http://ollama:11434
-      # MinIO — internal endpoint for backend put/get; public endpoint for presigned URLs.
-      CLEARTERMS_S3_ENDPOINT_URL: http://minio:9000
-      CLEARTERMS_S3_PUBLIC_ENDPOINT_URL: http://localhost:9000
-      # Use the MinIO root creds explicitly — don't fall through to config.py defaults.
-      CLEARTERMS_S3_ACCESS_KEY: ${MINIO_ROOT_USER:-clearterms}
-      CLEARTERMS_S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+    environment: *backend-environment
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
     depends_on:
-      db:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      createbucket:
+        # Readiness probes the configured bucket; do not expose the API until
+        # its private bucket and policy have been applied on a fresh volume.
+        condition: service_completed_successfully
       minio:
         condition: service_healthy
       ollama-pull:
@@ -135,7 +148,7 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     ports:
-      - "5173:8080"   # http://localhost:5173 — 8080 = unprivileged nginx port
+      - "127.0.0.1:5173:8080"   # local browser / SSH tunnel — 8080 = nginx port
     depends_on:
       # Wait until the backend is healthy (HEALTHCHECK in backend/Dockerfile), not
       # merely started, so early proxied requests don't hit a cold/absent backend.

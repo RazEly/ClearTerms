@@ -20,4 +20,5 @@ frontend/dist-ssr/
 
 # Secrets / local config
 .env
+backups/
 .claude/

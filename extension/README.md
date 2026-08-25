@@ -45,3 +45,7 @@ read JS constants):
 
 Defaults: backend `http://localhost:8000`, web app `http://localhost:5173`. Add
 production origins to **both** when deploying.
+
+For the private VM workflow, keep these localhost defaults and use the SSH
+tunnels in [the VM deployment guide](../docs/vm-deployment.md). This is the
+supported way to run the unpacked extension against a private VM.

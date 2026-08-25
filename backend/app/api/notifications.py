@@ -1,8 +1,14 @@
 """Notification routes: the feed and its read state."""
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
-from app.api.deps import CurrentUserDep, PageParamsDep, SessionDep
+from app.api.deps import (
+    CurrentUserDep,
+    PageParamsDep,
+    ResourceId,
+    SessionDep,
+    rate_limit_state_write,
+)
 from app.api.route import CommittingRoute
 from app.schemas.notifications import MarkAllReadResponse, NotificationPage
 from app.services import notifications as notifications_service
@@ -23,16 +29,20 @@ async def list_notifications(
     )
 
 
-@router.post("/read", response_model=MarkAllReadResponse)
+@router.post(
+    "/read", response_model=MarkAllReadResponse, dependencies=[Depends(rate_limit_state_write)]
+)
 async def mark_all_read(
     session: SessionDep, user: CurrentUserDep
 ) -> MarkAllReadResponse:
     return await notifications_service.mark_all_read(session, user.id)
 
 
-@router.post("/{notification_id}/read", status_code=204)
+@router.post(
+    "/{notification_id}/read", status_code=204, dependencies=[Depends(rate_limit_state_write)]
+)
 async def mark_read(
-    notification_id: int, session: SessionDep, user: CurrentUserDep
+    notification_id: ResourceId, session: SessionDep, user: CurrentUserDep
 ) -> None:
     # Someone else's id is a 404, not a 403 — see the service docstring.
     await notifications_service.mark_read(session, user.id, notification_id)

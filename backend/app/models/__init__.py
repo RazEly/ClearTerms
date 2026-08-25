@@ -3,7 +3,7 @@
 ORM entities only. Not the API surface — wire format lives in app.schemas.
 
 All entities are re-exported here so importing app.models registers every
-table on Base.metadata (needed by init_db / create_all).
+table on Base.metadata (needed by Alembic and test-schema creation).
 """
 
 from app.models.analysis import Analysis

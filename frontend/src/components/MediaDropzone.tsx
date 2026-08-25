@@ -10,7 +10,7 @@
 import { ActionIcon, Box, Group, Image, Progress, Stack, Text } from '@mantine/core'
 import { Dropzone, type FileWithPath, IMAGE_MIME_TYPE } from '@mantine/dropzone'
 import { useCallback, useRef, useState } from 'react'
-import { getAttachment, uploadAttachment } from '../api/forum'
+import { cancelAttachment, getAttachment, uploadAttachment } from '../api/forum'
 import type { AttachmentOut } from '../api/types'
 import { ApiError } from '../api/client'
 
@@ -20,6 +20,7 @@ const MAX_IMAGE_MB = 10
 const MAX_VIDEO_MB = 100
 
 interface Slot {
+  localId: number
   file: File
   preview: string
   state: 'uploading' | 'processing' | 'ready' | 'failed'
@@ -94,14 +95,15 @@ function SlotOverlay({ state, error }: OverlayProps) {
 
 export function MediaDropzone({ onChange, disabled }: Props) {
   const [slots, setSlots] = useState<Slot[]>([])
-  // Ref so handleDrop always reads the current length without being in deps
-  const slotsLengthRef = useRef(0)
-  slotsLengthRef.current = slots.length
+  const nextLocalId = useRef(0)
+  // A file can finish uploading after its tile was removed. Remembering the
+  // local id lets the upload task cancel that just-created server attachment.
+  const removedSlots = useRef(new Set<number>())
 
   const updateSlot = useCallback(
-    (index: number, patch: Partial<Slot>) => {
+    (localId: number, patch: Partial<Slot>) => {
       setSlots((prev) => {
-        const next = prev.map((s, i) => (i === index ? { ...s, ...patch } : s))
+        const next = prev.map((s) => (s.localId === localId ? { ...s, ...patch } : s))
         const readyIds = next
           .filter((s) => s.state === 'ready' && s.attachment)
           .map((s) => s.attachment!.id)
@@ -113,32 +115,33 @@ export function MediaDropzone({ onChange, disabled }: Props) {
   )
 
   const pollUntilReady = useCallback(
-    async (slotIndex: number, attachmentId: number) => {
+    async (localId: number, attachmentId: number) => {
       for (let attempt = 0; attempt < 60; attempt++) {
+        if (removedSlots.current.has(localId)) return
         await new Promise((r) => setTimeout(r, 1500))
         try {
           const a = await getAttachment(attachmentId)
           if (a.status === 'ready') {
-            updateSlot(slotIndex, { state: 'ready', attachment: a })
+            updateSlot(localId, { state: 'ready', attachment: a })
             return
           }
           if (a.status === 'failed') {
-            updateSlot(slotIndex, { state: 'failed', error: 'Processing failed' })
+            updateSlot(localId, { state: 'failed', error: 'Processing failed' })
             return
           }
         } catch {
           // network glitch — keep polling
         }
       }
-      updateSlot(slotIndex, { state: 'failed', error: 'Timed out waiting for processing' })
+      updateSlot(localId, { state: 'failed', error: 'Timed out waiting for processing' })
     },
     [updateSlot],
   )
 
   const handleDrop = useCallback(
     async (files: FileWithPath[]) => {
-      const startIndex = slotsLengthRef.current
       const newSlots: Slot[] = files.map((f) => ({
+        localId: nextLocalId.current++,
         file: f,
         preview: URL.createObjectURL(f),
         state: 'uploading',
@@ -147,18 +150,22 @@ export function MediaDropzone({ onChange, disabled }: Props) {
 
       await Promise.all(
         files.map(async (file, i) => {
-          const slotIndex = startIndex + i
+          const localId = newSlots[i].localId
           try {
             const a = await uploadAttachment(file)
+            if (removedSlots.current.has(localId)) {
+              await cancelAttachment(a.id)
+              return
+            }
             if (a.status === 'ready') {
-              updateSlot(slotIndex, { state: 'ready', attachment: a })
+              updateSlot(localId, { state: 'ready', attachment: a })
             } else {
-              updateSlot(slotIndex, { state: 'processing', attachment: a })
-              await pollUntilReady(slotIndex, a.id)
+              updateSlot(localId, { state: 'processing', attachment: a })
+              await pollUntilReady(localId, a.id)
             }
           } catch (err) {
             const msg = err instanceof ApiError ? err.message : 'Upload failed'
-            updateSlot(slotIndex, { state: 'failed', error: msg })
+            updateSlot(localId, { state: 'failed', error: msg })
           }
         }),
       )
@@ -166,9 +173,20 @@ export function MediaDropzone({ onChange, disabled }: Props) {
     [updateSlot, pollUntilReady],
   )
 
-  const removeSlot = (index: number) => {
+  const removeSlot = async (slot: Slot) => {
+    removedSlots.current.add(slot.localId)
+    if (slot.attachment) {
+      try {
+        await cancelAttachment(slot.attachment.id)
+      } catch (err) {
+        removedSlots.current.delete(slot.localId)
+        const msg = err instanceof ApiError ? err.message : 'Could not remove attachment'
+        updateSlot(slot.localId, { state: 'failed', error: msg })
+        return
+      }
+    }
     setSlots((prev) => {
-      const next = prev.filter((_, i) => i !== index)
+      const next = prev.filter((s) => s.localId !== slot.localId)
       const readyIds = next
         .filter((s) => s.state === 'ready' && s.attachment)
         .map((s) => s.attachment!.id)
@@ -203,9 +221,9 @@ export function MediaDropzone({ onChange, disabled }: Props) {
 
       {slots.length > 0 && (
         <Group gap="xs" wrap="wrap">
-          {slots.map((slot, i) => (
+          {slots.map((slot) => (
             <Box
-              key={i}
+              key={slot.localId}
               style={{
                 position: 'relative',
                 width: 80,
@@ -230,7 +248,7 @@ export function MediaDropzone({ onChange, disabled }: Props) {
                 color="dark"
                 radius="xl"
                 style={{ position: 'absolute', top: 3, right: 3, zIndex: 2 }}
-                onClick={() => removeSlot(i)}
+                onClick={() => void removeSlot(slot)}
                 aria-label="Remove attachment"
               >
                 ×

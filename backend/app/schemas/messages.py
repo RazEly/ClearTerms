@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from app.core.config import settings
 from app.schemas.auth import LowercaseEmail
 from app.schemas.forum import AttachmentOut
+from app.schemas.ids import DatabaseId
 
 
 class ConversationCreate(BaseModel):
@@ -29,7 +30,7 @@ class MessageCreate(BaseModel):
     # Empty when the message is attachments only — a picture with no caption is
     # a normal thing to send, unlike an empty post.
     body: str = Field(default="", max_length=settings.max_message_body_chars)
-    attachment_ids: list[int] = Field(
+    attachment_ids: list[DatabaseId] = Field(
         default_factory=list, max_length=settings.max_attachments_per_item
     )
 

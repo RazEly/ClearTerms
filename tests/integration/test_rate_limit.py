@@ -8,7 +8,7 @@ from app.core.config import settings
 from app.services import auth
 from app.services import rate_limit as rate_limit_service
 from tests.conftest import signup_headers
-from tests.integration.factories import ANALYZE_BODY
+from tests.integration.factories import ANALYZE_BODY, POST_BODY
 
 # --- rate limiting ---
 #
@@ -60,3 +60,36 @@ async def test_analyze_is_rate_limited_per_user(
     )
     assert limited.status_code == 429
     assert "Retry-After" in limited.headers
+
+
+async def test_signup_is_rate_limited_per_ip(
+    committing_client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(settings, "rate_limit_signup_max", 1)
+    first = await committing_client.post(
+        "/auth/signup", json={"email": "signup-one@example.com", "password": "s3cretpass"}
+    )
+    second = await committing_client.post(
+        "/auth/signup", json={"email": "signup-two@example.com", "password": "s3cretpass"}
+    )
+    assert first.status_code == 201, first.text
+    assert second.status_code == 429
+    assert "Retry-After" in second.headers
+
+
+async def test_forum_and_state_writes_are_rate_limited_per_user(
+    committing_client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    headers = await signup_headers(committing_client, "writes@example.com", "s3cretpass")
+    monkeypatch.setattr(settings, "rate_limit_post_max", 1)
+    first_post = await committing_client.post("/forum/posts", json=POST_BODY, headers=headers)
+    second_post = await committing_client.post("/forum/posts", json=POST_BODY, headers=headers)
+    assert first_post.status_code == 201, first_post.text
+    assert second_post.status_code == 429
+
+    monkeypatch.setattr(settings, "rate_limit_state_write_max", 1)
+    payload = {"items": [{"category": "arbitration", "enabled": False}]}
+    first_preferences = await committing_client.put("/preferences", json=payload, headers=headers)
+    second_preferences = await committing_client.put("/preferences", json=payload, headers=headers)
+    assert first_preferences.status_code == 200, first_preferences.text
+    assert second_preferences.status_code == 429

@@ -21,6 +21,9 @@ class Settings(BaseSettings):
 
     # Root log level; logs are emitted as JSON (see core/logging.py).
     log_level: str = "INFO"
+    # Each readiness dependency gets this bounded budget. Readiness is polled by
+    # infrastructure, so a hung provider must not tie up request workers.
+    readiness_timeout_seconds: float = 3.0
 
     # Dev default; set CLEARTERMS_DATABASE_URL in production. Must be an async
     # driver URL (asyncpg) — the engine and Alembic env both run async.
@@ -104,6 +107,22 @@ class Settings(BaseSettings):
     rate_limit_login_window_seconds: int = 300
     rate_limit_analyze_max: int = 20
     rate_limit_analyze_window_seconds: int = 3600
+    # Public account creation is unauthenticated, so its limiter is keyed by
+    # client IP. All remaining write limits are keyed by the authenticated user.
+    rate_limit_signup_max: int = 5
+    rate_limit_signup_window_seconds: int = 3600
+    rate_limit_upload_max: int = 20
+    rate_limit_upload_window_seconds: int = 3600
+    rate_limit_post_max: int = 10
+    rate_limit_post_window_seconds: int = 3600
+    rate_limit_comment_max: int = 60
+    rate_limit_comment_window_seconds: int = 3600
+    rate_limit_vote_max: int = 120
+    rate_limit_vote_window_seconds: int = 60
+    rate_limit_forum_mutation_max: int = 30
+    rate_limit_forum_mutation_window_seconds: int = 3600
+    rate_limit_state_write_max: int = 120
+    rate_limit_state_write_window_seconds: int = 60
     # Direct messages, both keyed per sender. Two separate budgets because the
     # abuse shapes differ: flooding one thread is throttled by `message`, while
     # blasting unsolicited openers at many people is throttled by the much
@@ -133,6 +152,11 @@ class Settings(BaseSettings):
     max_video_bytes: int = 100_000_000
     max_video_duration_seconds: int = 120
     max_attachments_per_item: int = 10
+    # A user's quota tracks the original upload, not the derived display and
+    # thumbnail objects. Pending and unlinked rows count too, so a user cannot
+    # evade it by repeatedly uploading files they never attach to content.
+    max_user_attachment_bytes: int = 1_073_741_824  # 1 GiB
+    max_user_attachments: int = 100
     video_max_height: int = 720
     image_max_dimension: int = 2048
     allowed_image_mimes: frozenset[str] = frozenset(

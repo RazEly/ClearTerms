@@ -1,5 +1,6 @@
 """Unit tests: attachment upload service (validation, ordering, orphan sweep)."""
 
+import asyncio
 import io
 from datetime import UTC, datetime, timedelta
 
@@ -70,8 +71,8 @@ async def test_upload_commits_before_scheduling_processing(
 
 # --- upload validation ------------------------------------------------------
 #
-# validate_upload sniffs the real MIME from the bytes and never trusts the
-# declared Content-Type; the byte-vs-header spoof case is covered over HTTP in
+# stage_upload sniffs the real MIME from the bytes and never trusts the declared
+# Content-Type; the byte-vs-header spoof case is covered over HTTP in
 # integration/test_attachments.py. Here we drive the video branch (which the
 # HTTP tests never reach — crafting valid video magic bytes plus ffprobe is not
 # worth it) by stubbing the sniff and the duration probe.
@@ -85,45 +86,71 @@ def _upload(mime: str) -> UploadFile:
     )
 
 
-async def test_validate_upload_accepts_a_video_within_limits(
+async def test_stage_upload_accepts_a_video_within_limits(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(media_service, "_sniff_mime", lambda data: "video/mp4")
 
-    async def _probe(data: bytes, mime: str) -> float:
+    async def _probe(path) -> float:  # type: ignore[no-untyped-def]
         return 10.0
 
-    monkeypatch.setattr(media_service, "_probe_duration", _probe)
+    monkeypatch.setattr(media_service, "_probe_duration_path", _probe)
 
-    media_type, real_mime = await media_service.validate_upload(
-        _upload("video/mp4"), b"x" * 100
-    )
-    assert media_type == "video"
-    assert real_mime == "video/mp4"
+    staged = await media_service.stage_upload(_upload("video/mp4"))
+    try:
+        assert staged.media_type == "video"
+        assert staged.mime == "video/mp4"
+    finally:
+        staged.cleanup()
 
 
-async def test_validate_upload_rejects_a_video_over_the_duration_cap(
+async def test_stage_upload_rejects_a_video_over_the_duration_cap(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The duration cap is a distinct branch from the byte-size cap — an
     otherwise small file can still be too long."""
     monkeypatch.setattr(media_service, "_sniff_mime", lambda data: "video/mp4")
 
-    async def _too_long(data: bytes, mime: str) -> float:
+    async def _too_long(path) -> float:  # type: ignore[no-untyped-def]
         return float(settings.max_video_duration_seconds + 1)
 
-    monkeypatch.setattr(media_service, "_probe_duration", _too_long)
+    monkeypatch.setattr(media_service, "_probe_duration_path", _too_long)
 
     with pytest.raises(FileTooLargeError):
-        await media_service.validate_upload(_upload("video/mp4"), b"x" * 100)
+        await media_service.stage_upload(_upload("video/mp4"))
 
 
-async def test_validate_upload_rejects_unrecognised_bytes(
+async def test_stage_upload_rejects_unrecognised_bytes(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(media_service, "_sniff_mime", lambda data: None)
     with pytest.raises(UnsupportedMediaTypeError):
-        await media_service.validate_upload(_upload("image/png"), b"not a real file")
+        await media_service.stage_upload(_upload("image/png"))
+
+
+async def test_cancelled_upload_removes_its_partially_staged_file(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Client disconnects must not leave arbitrary partial uploads on disk."""
+    original_named_tempfile = media_service.tempfile.NamedTemporaryFile
+
+    def staged_in_test_dir(*args: object, **kwargs: object):  # type: ignore[no-untyped-def]
+        return original_named_tempfile(*args, dir=tmp_path, **kwargs)
+
+    class InterruptedUpload:
+        def __init__(self) -> None:
+            self.reads = 0
+
+        async def read(self, size: int) -> bytes:
+            self.reads += 1
+            if self.reads == 1:
+                return _TINY_PNG[:20]
+            raise asyncio.CancelledError
+
+    monkeypatch.setattr(media_service.tempfile, "NamedTemporaryFile", staged_in_test_dir)
+    with pytest.raises(asyncio.CancelledError):
+        await media_service.stage_upload(InterruptedUpload())  # type: ignore[arg-type]
+    assert list(tmp_path.iterdir()) == []
 
 
 # --- orphan sweep -----------------------------------------------------------

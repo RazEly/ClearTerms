@@ -1,6 +1,6 @@
 """Media validation, compression, and background processing.
 
-Validate: sniff real MIME via filetype library; check size/duration caps.
+Validate: stream uploads to disk, sniff real MIME, and check size/duration caps.
 Process (background): Pillow for images, ffmpeg for videos; upload display+thumb.
 
 The processor opens its own committing session (no request session available in
@@ -15,6 +15,7 @@ import json
 import subprocess
 import tempfile
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 import filetype  # type: ignore[import-untyped]
@@ -25,6 +26,22 @@ from app.core.config import settings
 from app.models.attachment import Attachment
 from app.schemas.forum import AttachmentOut
 from app.services.exceptions import FileTooLargeError, UnsupportedMediaTypeError
+
+_UPLOAD_CHUNK_BYTES = 64 * 1024
+_MIME_HEADER_BYTES = 8 * 1024
+
+
+@dataclass(slots=True)
+class StagedUpload:
+    """A validated upload staged on disk, ready for a streaming object-store put."""
+
+    path: Path
+    media_type: str
+    mime: str
+    size_bytes: int
+
+    def cleanup(self) -> None:
+        self.path.unlink(missing_ok=True)
 
 
 def _sniff_mime(data: bytes) -> str | None:
@@ -60,44 +77,65 @@ def attachment_out(a: Attachment) -> AttachmentOut:
 # ---------------------------------------------------------------------------
 
 
-async def validate_upload(file: UploadFile, data: bytes) -> tuple[str, str]:
-    """Returns (media_type, real_mime) or raises a domain error."""
-    real_mime = _sniff_mime(data)
-    if real_mime is None:
-        raise UnsupportedMediaTypeError("unrecognised file format")
+async def stage_upload(file: UploadFile) -> StagedUpload:
+    """Stream an incoming upload to disk and validate it without retaining it in RAM.
 
-    if real_mime in settings.allowed_image_mimes:
-        if len(data) > settings.max_image_bytes:
-            raise FileTooLargeError(
-                f"image exceeds {settings.max_image_bytes // 1_000_000} MB limit"
-            )
-        return "image", real_mime
+    The absolute video cap is checked while reading, before a malicious client
+    can make the request allocate an unbounded byte string. MIME is detected
+    from a small header buffer; image-specific limits are applied after the
+    whole stream has been counted.
+    """
+    path: Path | None = None
+    total = 0
+    header = bytearray()
+    try:
+        with tempfile.NamedTemporaryFile(mode="w+b", delete=False) as staged:
+            path = Path(staged.name)
+            while chunk := await file.read(_UPLOAD_CHUNK_BYTES):
+                total += len(chunk)
+                if total > settings.max_video_bytes:
+                    raise FileTooLargeError(
+                        f"upload exceeds {settings.max_video_bytes // 1_000_000} MB limit"
+                    )
+                staged.write(chunk)
+                if len(header) < _MIME_HEADER_BYTES:
+                    header.extend(chunk[: _MIME_HEADER_BYTES - len(header)])
+            staged.flush()
 
-    if real_mime in settings.allowed_video_mimes:
-        if len(data) > settings.max_video_bytes:
-            raise FileTooLargeError(
-                f"video exceeds {settings.max_video_bytes // 1_000_000} MB limit"
-            )
-        duration = await _probe_duration(data, real_mime)
-        if duration is not None and duration > settings.max_video_duration_seconds:
-            raise FileTooLargeError(
-                f"video exceeds {settings.max_video_duration_seconds}s duration limit"
-            )
-        return "video", real_mime
+        assert path is not None
+        real_mime = _sniff_mime(bytes(header))
+        if real_mime is None:
+            raise UnsupportedMediaTypeError("unrecognised file format")
+        if real_mime in settings.allowed_image_mimes:
+            if total > settings.max_image_bytes:
+                raise FileTooLargeError(
+                    f"image exceeds {settings.max_image_bytes // 1_000_000} MB limit"
+                )
+            return StagedUpload(path, "image", real_mime, total)
+        if real_mime in settings.allowed_video_mimes:
+            duration = await _probe_duration_path(path)
+            if duration is not None and duration > settings.max_video_duration_seconds:
+                raise FileTooLargeError(
+                    f"video exceeds {settings.max_video_duration_seconds}s duration limit"
+                )
+            return StagedUpload(path, "video", real_mime, total)
+        raise UnsupportedMediaTypeError(f"file type not allowed: {real_mime}")
+    except BaseException:
+        # asyncio.CancelledError inherits BaseException. A client that
+        # disconnects mid-upload must therefore take the same cleanup path as
+        # validation/I/O failures, otherwise its partially staged file leaks
+        # onto the worker filesystem.
+        if path is not None:
+            path.unlink(missing_ok=True)
+        raise
 
-    raise UnsupportedMediaTypeError(f"file type not allowed: {real_mime}")
 
-
-async def _probe_duration(data: bytes, mime: str) -> float | None:
-    """Run ffprobe to get video duration; returns None on failure."""
-    ext = ".mp4" if "mp4" in mime else ".webm" if "webm" in mime else ".mov"
-    with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as f:
-        f.write(data)
-        tmp_path = f.name
+async def _probe_duration_path(path: Path) -> float | None:
+    """Run ffprobe against a staged file without first reading it into memory."""
     try:
         result = await asyncio.to_thread(
             subprocess.run,
-            ["ffprobe", "-v", "quiet", "-print_format", "json", "-show_format", tmp_path],
+            ["ffprobe", "-v", "quiet", "-print_format", "json", "-show_format", str(path)],
             capture_output=True,
             timeout=30,
         )
@@ -108,8 +146,6 @@ async def _probe_duration(data: bytes, mime: str) -> float | None:
         return float(raw) or None
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return None
-    finally:
-        Path(tmp_path).unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------------------
@@ -158,7 +194,7 @@ async def process_attachment(attachment_id: int) -> None:
                     data, base_key, attachment.mime
                 )
 
-            await attachments_repo.set_ready(
+            saved = await attachments_repo.set_ready(
                 session,
                 attachment_id,
                 display_key=display_key,
@@ -167,6 +203,12 @@ async def process_attachment(attachment_id: int) -> None:
                 height=height,
                 duration_seconds=duration,
             )
+            # The attachment may have been cancelled while media processing was
+            # running. Its row is the coordination point: never leave derived
+            # objects behind when the final DB update no longer has a target.
+            if not saved:
+                await storage.delete_objects([display_key, thumb_key])
+                return
             await session.commit()
         except (OSError, ValueError, subprocess.SubprocessError, RuntimeError):
             try:

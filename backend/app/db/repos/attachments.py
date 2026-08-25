@@ -1,11 +1,30 @@
 """Attachment data access."""
 
 from collections.abc import Iterable
+from typing import cast
 
-from sqlalchemy import select, update
+from sqlalchemy import CursorResult, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models import User
 from app.models.attachment import Attachment
+
+
+async def usage_for_user_locked(session: AsyncSession, user_id: int) -> tuple[int, int]:
+    """Return attachment count and original-byte usage while holding the user lock.
+
+    The lock serializes quota checks with reservation inserts for one user. The
+    attachment aggregate deliberately includes pending, failed and unlinked
+    rows: all can still own an original object and must not become a quota bypass.
+    """
+    await session.execute(select(User.id).where(User.id == user_id).with_for_update())
+    result = await session.execute(
+        select(func.count(Attachment.id), func.coalesce(func.sum(Attachment.size_bytes), 0)).where(
+            Attachment.user_id == user_id
+        )
+    )
+    count, size_bytes = result.one()
+    return int(count), int(size_bytes)
 
 
 async def create(
@@ -140,8 +159,9 @@ async def set_ready(
     width: int | None,
     height: int | None,
     duration_seconds: float | None,
-) -> None:
-    await session.execute(
+) -> bool:
+    """Mark processing complete; false means a cancellation deleted the row."""
+    result = await session.execute(
         update(Attachment)
         .where(Attachment.id == attachment_id)
         .values(
@@ -154,6 +174,7 @@ async def set_ready(
         )
     )
     await session.flush()
+    return cast("CursorResult[object]", result).rowcount == 1
 
 
 async def set_failed(session: AsyncSession, attachment_id: int) -> None:
@@ -162,6 +183,28 @@ async def set_failed(session: AsyncSession, attachment_id: int) -> None:
         .where(Attachment.id == attachment_id)
         .values(status="failed")
     )
+    await session.flush()
+
+
+async def get_unlinked_for_user_locked(
+    session: AsyncSession, attachment_id: int, user_id: int
+) -> Attachment | None:
+    """Lock an owned unlinked attachment for cancellation."""
+    attachment = await session.get(Attachment, attachment_id, with_for_update=True)
+    if (
+        attachment is None
+        or attachment.user_id != user_id
+        or attachment.post_id is not None
+        or attachment.comment_id is not None
+        or attachment.message_id is not None
+    ):
+        return None
+    return attachment
+
+
+async def delete(session: AsyncSession, attachment: Attachment) -> None:
+    """Delete an already-authorized attachment row after object cleanup."""
+    await session.delete(attachment)
     await session.flush()
 
 

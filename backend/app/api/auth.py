@@ -3,7 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, Depends
 from fastapi.security import OAuth2PasswordRequestForm
 
-from app.api.deps import SessionDep, rate_limit_login
+from app.api.deps import SessionDep, rate_limit_login, rate_limit_signup
 from app.api.route import CommittingRoute
 from app.schemas.auth import SignupRequest, TokenResponse
 from app.services import auth as auth_service
@@ -12,7 +12,12 @@ from app.services import auth as auth_service
 router = APIRouter(prefix="/auth", tags=["auth"], route_class=CommittingRoute)
 
 
-@router.post("/signup", response_model=TokenResponse, status_code=201)
+@router.post(
+    "/signup",
+    response_model=TokenResponse,
+    status_code=201,
+    dependencies=[Depends(rate_limit_signup)],
+)
 async def signup(body: SignupRequest, session: SessionDep) -> TokenResponse:
     user = await auth_service.signup(
         session, body.email, body.password.get_secret_value()

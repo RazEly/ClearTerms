@@ -5,6 +5,7 @@ from datetime import datetime
 from typing import NamedTuple, TypeVar
 
 from sqlalchemy import Row, delete, func, select, tuple_
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import Comment, CommentVote, Post, PostVote
@@ -206,16 +207,22 @@ async def get_vote(session: AsyncSession, model: type[VoteT], user_id: int, targ
 
 
 async def set_vote(session: AsyncSession, model: type[VoteT], user_id: int, target_id: int, value: int) -> None:
-    """Insert the vote, or update it in place if this user already voted.
+    """Atomically insert or update one user's vote on one target.
 
-    The UniqueConstraint(user_id, target_id) makes a blind insert an
-    IntegrityError, so an existing row is updated rather than added.
+    A read-then-insert races when a user clicks vote repeatedly: concurrent
+    requests can all observe no row and one then loses to the unique constraint.
+    PostgreSQL's upsert serializes that key and makes every request a valid
+    toggle/update rather than an intermittent 500.
     """
-    existing = await get_vote(session, model, user_id, target_id)
-    if existing is None:
-        session.add(model(user_id=user_id, target_id=target_id, value=value))
-    else:
-        existing.value = value
+    stmt = (
+        pg_insert(model)
+        .values(user_id=user_id, target_id=target_id, value=value)
+        .on_conflict_do_update(
+            index_elements=["user_id", "target_id"],
+            set_={"value": value},
+        )
+    )
+    await session.execute(stmt)
     await session.flush()
 
 

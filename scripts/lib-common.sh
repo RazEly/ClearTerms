@@ -108,11 +108,17 @@ wait_for_backend() {
     # Both run modes publish the backend on :8000. Waiting beats failing: compose
     # returns before the app is serving, and a cold start also pulls the Ollama
     # model that the backend is gated on.
+    #
+    # /ready, not /health: /health is a liveness probe that answers as soon as
+    # the process is up, deliberately staying 200 while the database, storage or
+    # model provider are still coming back. Seeding against that would start
+    # before Postgres accepts connections. /ready is 503 until all three check
+    # out (app/services/readiness.py).
     local timeout="${1:-120}" waited=0
 
     printf 'Waiting for the backend on :8000'
     while ((waited < timeout)); do
-        if curl -sf -m 2 http://localhost:8000/health >/dev/null 2>&1; then
+        if curl -sf -m 2 http://localhost:8000/ready >/dev/null 2>&1; then
             printf ' up\n'
             return 0
         fi
@@ -122,6 +128,9 @@ wait_for_backend() {
     done
 
     printf '\n'
-    printf 'Backend never answered on http://localhost:8000/health.\n' >&2
+    printf 'Backend never became ready on http://localhost:8000/ready.\n' >&2
+    # The body names the failing dependency (database / storage / llm), which
+    # beats making the caller go read container logs to find out which one.
+    curl -s -m 5 http://localhost:8000/ready >&2 && printf '\n' >&2
     return 1
 }

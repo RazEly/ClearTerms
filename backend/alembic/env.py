@@ -18,8 +18,8 @@ if config.config_file_name is not None:
 
 from app.core.config import settings
 
-# Importing app.models registers every table on Base.metadata (same reason
-# init_db / conftest import it), which autogenerate diffs against the db.
+# Importing app.models registers every table on Base.metadata, which Alembic
+# autogenerate and the test harness both need.
 from app.models import Base
 
 target_metadata = Base.metadata

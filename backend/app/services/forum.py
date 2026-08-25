@@ -37,6 +37,7 @@ from app.schemas.pagination import Page, slice_page, slice_page_by_id
 from app.services import media as media_service
 from app.services import notifications as notifications_service
 from app.services.exceptions import (
+    AttachmentQuotaExceededError,
     NotFoundError,
     NotOwnerError,
     TooManyAttachmentsError,
@@ -193,26 +194,46 @@ async def upload_attachment(
     background_tasks,  # fastapi.BackgroundTasks
 ) -> AttachmentOut:
     """Validate, store original, create pending row, schedule processing."""
-    data = await file.read()
-    media_type, real_mime = await media_service.validate_upload(file, data)
-
+    staged = await media_service.stage_upload(file)
     key = f"attachments/{uuid.uuid4()}/original"
-    await storage.put_object(key, data, real_mime)
+    stored = False
+    try:
+        # Locking the user serializes quota check + row reservation across
+        # concurrent uploads. Count the new pending row immediately, before the
+        # object put, so a second request cannot over-reserve quota.
+        count, used_bytes = await attachments_repo.usage_for_user_locked(session, user.id)
+        if count >= settings.max_user_attachments:
+            raise AttachmentQuotaExceededError(
+                f"attachment limit reached ({settings.max_user_attachments} files)"
+            )
+        if used_bytes + staged.size_bytes > settings.max_user_attachment_bytes:
+            raise AttachmentQuotaExceededError(
+                "attachment storage limit reached "
+                f"({settings.max_user_attachment_bytes // (1024 * 1024)} MiB)"
+            )
+        attachment = await attachments_repo.create(
+            session,
+            user_id=user.id,
+            media_type=staged.media_type,
+            mime=staged.mime,
+            size_bytes=staged.size_bytes,
+            original_key=key,
+        )
+        with staged.path.open("rb") as source:
+            await storage.put_file(key, source, staged.mime)
+        stored = True
 
-    attachment = await attachments_repo.create(
-        session,
-        user_id=user.id,
-        media_type=media_type,
-        mime=real_mime,
-        size_bytes=len(data),
-        original_key=key,
-    )
-
-    # Commit before scheduling: the background worker opens its own session on a
-    # different connection, so the row must be durable when it runs. FastAPI runs
-    # BackgroundTasks before the request session's own commit, so without this the
-    # worker reads None and bails, leaving the attachment stuck "pending" forever.
-    await session.commit()
+        # Commit before scheduling: the background worker opens its own session on a
+        # different connection, so the row must be durable when it runs. FastAPI runs
+        # BackgroundTasks before the request session's own commit, so without this the
+        # worker reads None and bails, leaving the attachment stuck "pending" forever.
+        await session.commit()
+    except Exception:
+        if stored:
+            await storage.delete_objects([key])
+        raise
+    finally:
+        staged.cleanup()
 
     background_tasks.add_task(media_service.process_attachment, attachment.id)
     return _attachment_out(attachment)
@@ -261,6 +282,27 @@ async def get_attachment(
         # which is what makes the id space enumerable for other users' media.
         raise NotFoundError("attachment")
     return _attachment_out(attachment)
+
+
+async def cancel_attachment(
+    session: AsyncSession, user_id: int, attachment_id: int
+) -> None:
+    """Cancel an owned upload that has not been attached to any content yet."""
+    attachment = await attachments_repo.get_unlinked_for_user_locked(
+        session, attachment_id, user_id
+    )
+    if attachment is None:
+        # 404 also hides another user's attachment id.
+        raise NotFoundError("attachment")
+    keys = [
+        key
+        for key in [attachment.original_key, attachment.display_key, attachment.thumbnail_key]
+        if key is not None
+    ]
+    # Keep the DB row if storage cleanup fails: otherwise its keys are lost and
+    # a later orphan sweep cannot recover the objects.
+    await storage.delete_objects(keys)
+    await attachments_repo.delete(session, attachment)
 
 
 # ---------------------------------------------------------------------------

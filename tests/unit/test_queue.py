@@ -357,6 +357,49 @@ async def test_timed_out_job_still_runs_and_still_caches(
         await q.stop()
 
 
+async def test_cancelling_the_caller_does_not_cancel_queued_work(
+    file_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    """Closing the client connection must not discard an accepted analysis.
+
+    ``submit`` shields its job future for exactly this case: the HTTP request
+    can disappear, but the queue should still complete the work and warm the
+    analysis cache for the user's next visit.
+    """
+    q = AnalysisQueue()
+    await q.start(file_session_factory, workers=1, timeout=2.0)
+    started = asyncio.Event()
+    release = asyncio.Event()
+    completed = asyncio.Event()
+    try:
+
+        async def job(session: AsyncSession) -> None:
+            started.set()
+            await release.wait()
+            completed.set()
+
+        caller = asyncio.create_task(q.submit(user_id=1, job=job))
+        await asyncio.wait_for(started.wait(), timeout=1)
+        caller.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await caller
+
+        release.set()
+        await asyncio.wait_for(completed.wait(), timeout=1)
+
+        async def pending_is_released() -> None:
+            while q._pending:
+                # The job signals its own completion just before the worker's
+                # finally block releases queue accounting.
+                await asyncio.sleep(0)
+
+        await asyncio.wait_for(pending_is_released(), timeout=1)
+        assert q._pending == {}
+    finally:
+        release.set()
+        await q.stop()
+
+
 async def test_submit_returns_the_result_when_it_finishes_within_the_timeout(
     file_session_factory: async_sessionmaker[AsyncSession],
 ) -> None:

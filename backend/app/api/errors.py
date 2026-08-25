@@ -4,6 +4,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from app.services.exceptions import (
+    AttachmentQuotaExceededError,
     DomainError,
     DuplicateEmailError,
     FileTooLargeError,
@@ -48,6 +49,8 @@ def register_exception_handlers(app: FastAPI) -> None:
                 return JSONResponse(status_code=415, content={"detail": detail})
             case TooManyAttachmentsError(detail=detail):
                 return JSONResponse(status_code=400, content={"detail": detail})
+            case AttachmentQuotaExceededError(detail=detail):
+                return JSONResponse(status_code=507, content={"detail": detail})
             case InvalidInputError(detail=detail):
                 return JSONResponse(status_code=400, content={"detail": detail})
             case QueueFullError():

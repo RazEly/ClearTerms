@@ -5,9 +5,11 @@ from fastapi import APIRouter, Depends
 from app.api.deps import (
     CurrentUserDep,
     PageParamsDep,
+    ResourceId,
     SessionDep,
     rate_limit_send_message,
     rate_limit_start_conversation,
+    rate_limit_state_write,
 )
 from app.api.route import CommittingRoute
 from app.schemas.messages import (
@@ -58,7 +60,7 @@ async def list_conversations(
 
 @router.get("/conversations/{conversation_id}", response_model=ConversationDetail)
 async def get_conversation(
-    conversation_id: int, session: SessionDep, user: CurrentUserDep
+    conversation_id: ResourceId, session: SessionDep, user: CurrentUserDep
 ) -> ConversationDetail:
     return await messages_service.get_conversation_detail(
         session, user.id, conversation_id
@@ -69,7 +71,7 @@ async def get_conversation(
     "/conversations/{conversation_id}/messages", response_model=Page[MessageOut]
 )
 async def list_messages(
-    conversation_id: int,
+    conversation_id: ResourceId,
     session: SessionDep,
     user: CurrentUserDep,
     page: PageParamsDep,
@@ -86,7 +88,7 @@ async def list_messages(
     dependencies=[Depends(rate_limit_send_message)],
 )
 async def send_message(
-    conversation_id: int,
+    conversation_id: ResourceId,
     body: MessageCreate,
     session: SessionDep,
     user: CurrentUserDep,
@@ -96,8 +98,12 @@ async def send_message(
     )
 
 
-@router.post("/conversations/{conversation_id}/read", response_model=MarkReadResponse)
+@router.post(
+    "/conversations/{conversation_id}/read",
+    response_model=MarkReadResponse,
+    dependencies=[Depends(rate_limit_state_write)],
+)
 async def mark_read(
-    conversation_id: int, session: SessionDep, user: CurrentUserDep
+    conversation_id: ResourceId, session: SessionDep, user: CurrentUserDep
 ) -> MarkReadResponse:
     return await messages_service.mark_read(session, user.id, conversation_id)

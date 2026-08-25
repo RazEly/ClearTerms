@@ -72,7 +72,9 @@ async def _check(
         ValueError,
         urllib.error.URLError,
     ):
-        logger.warning("readiness check failed: %s", name, exc_info=True)
+        # Dependency outages are the normal reason this endpoint exists; avoid
+        # turning every probe during an outage into an exception traceback.
+        logger.warning("readiness check unavailable: %s", name)
         return name, "unavailable"
     except Exception:
         logger.exception("unexpected readiness check failure: %s", name)

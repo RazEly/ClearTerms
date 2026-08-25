@@ -23,9 +23,14 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await queue.start(SessionFactory)
     # Background purge of expired rate-limit rows; cancelled on shutdown.
     sweep_task = asyncio.create_task(sweep_loop())
-    yield
-    sweep_task.cancel()
-    await queue.stop()
+    try:
+        yield
+    finally:
+        sweep_task.cancel()
+        # Await cancellation so shutdown never leaves a pending task attached
+        # to a loop that is about to close.
+        await asyncio.gather(sweep_task, return_exceptions=True)
+        await queue.stop()
 
 
 app = FastAPI(title="ClearTerms", lifespan=lifespan)

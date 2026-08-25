@@ -120,3 +120,31 @@ defaults) — fill only what you override. `cp -n` never clobbers an existing
 Liveness: `GET http://localhost:8000/health` → `{"status": "ok"}`.
 Readiness: `GET http://localhost:8000/ready` returns 200 only when the database,
 object store and configured model provider are reachable; otherwise it returns 503.
+
+## Test tiers
+
+Run the regular unit, integration, security, and lightweight system tests:
+
+```bash
+uv run pytest
+```
+
+The slow system checks drive the configured Ollama model and are opt-in:
+
+```bash
+uv run pytest -m slow -v
+```
+
+The stress suite creates a concurrent queue burst and is opt-in to keep the
+normal feedback loop fast:
+
+```bash
+uv run pytest -m stress -v
+```
+
+The request-flood check defaults to 2,000 in-process requests. Increase it for
+a pre-deployment soak run (this does not replace network/proxy load testing):
+
+```bash
+CLEARTERMS_STRESS_REQUESTS=1000000 uv run pytest -m stress -v
+```

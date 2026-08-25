@@ -44,16 +44,22 @@ packages = ["app"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["../tests"]
-# Tests live in tier packages under tests/{unit,integration,system}/ as test_*.py.
+# Tests live in tier packages under
+# tests/{unit,integration,security,stress,system}/ as test_*.py.
 python_files = ["test_*.py"]
 # tests/ is a package, so pytest puts the repo root on sys.path, not backend/.
 # Pin backend/ explicitly (relative to rootdir) so `import app` does not depend
 # on the editable install's .pth being honoured.
 pythonpath = ["."]
-# Tests needing a live Ollama are deselected by default: they take minutes.
-# Run them with `uv run pytest -m slow`.
+# Slow system checks need a live Ollama, while stress tests deliberately create
+# sustained concurrent load. Both are opt-in so the regular edit/CI loop stays
+# quick. Security tests run in the regular suite.
+# Run them with `uv run pytest -m slow` or `uv run pytest -m stress`.
 markers = [
     "slow: requires a live Ollama server",
     "needs_ollama: drives the real agent via the light model; skipped when Ollama is unreachable",
+    "security: authorization, authentication, input-boundary, and media-isolation checks",
+    "stress: sustained concurrent-load checks; excluded from the default suite",
+    "system: cross-component or external-dependency checks",
 ]
-addopts = "-m 'not slow'"
+addopts = "-m 'not slow and not stress'"

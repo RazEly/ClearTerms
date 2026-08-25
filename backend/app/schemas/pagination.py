@@ -18,6 +18,8 @@ from typing import Generic, TypeVar
 
 from pydantic import BaseModel
 
+from app.schemas.ids import MAX_DATABASE_ID
+
 T = TypeVar("T")
 R = TypeVar("R")
 
@@ -43,7 +45,10 @@ def decode_cursor(cursor: str) -> tuple[datetime, int]:
     try:
         raw = base64.urlsafe_b64decode(cursor.encode()).decode()
         ts_str, id_str = raw.rsplit("|", 1)
-        return datetime.fromisoformat(ts_str), int(id_str)
+        id_ = int(id_str)
+        if not 1 <= id_ <= MAX_DATABASE_ID:
+            raise ValueError("cursor id is outside the database id range")
+        return datetime.fromisoformat(ts_str), id_
     except (ValueError, binascii.Error, UnicodeDecodeError) as exc:
         raise ValueError(f"invalid cursor: {cursor!r}") from exc
 
@@ -81,7 +86,10 @@ def decode_id_cursor(cursor: str) -> int:
     they do for the two-part cursor.
     """
     try:
-        return int(base64.urlsafe_b64decode(cursor.encode()).decode())
+        id_ = int(base64.urlsafe_b64decode(cursor.encode()).decode())
+        if not 1 <= id_ <= MAX_DATABASE_ID:
+            raise ValueError("cursor id is outside the database id range")
+        return id_
     except (ValueError, binascii.Error, UnicodeDecodeError) as exc:
         raise ValueError(f"invalid cursor: {cursor!r}") from exc
 

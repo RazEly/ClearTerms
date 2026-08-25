@@ -32,7 +32,7 @@ from app.agent.output import ChunkClassification
 from app.core.config import settings
 from tests.conftest import ollama_has_model
 
-pytestmark = pytest.mark.slow
+pytestmark = [pytest.mark.system, pytest.mark.slow]
 
 
 # Unlike the integration tier's light model, the slow tier probes the

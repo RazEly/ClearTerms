@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from app.api.deps import CurrentUserDep, SessionDep, rate_limit_analyze
+from app.api.deps import CurrentUserDep, ResourceId, SessionDep, rate_limit_analyze
 from app.core.config import settings
 from app.schemas.analysis import (
     AnalysisDetail,
@@ -38,7 +38,7 @@ async def analyze(
 
 @router.get("/analyses/{analysis_id}", response_model=AnalysisDetail)
 async def get_analysis(
-    analysis_id: int, session: SessionDep, user: CurrentUserDep
+    analysis_id: ResourceId, session: SessionDep, user: CurrentUserDep
 ) -> AnalysisDetail:
     document, analyses = await analysis_service.get_analysis_detail(
         session, user.id, analysis_id

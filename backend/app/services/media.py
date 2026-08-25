@@ -1,6 +1,6 @@
 """Media validation, compression, and background processing.
 
-Validate: sniff real MIME via filetype library; check size/duration caps.
+Validate: stream uploads to disk, sniff real MIME, and check size/duration caps.
 Process (background): Pillow for images, ffmpeg for videos; upload display+thumb.
 
 The processor opens its own committing session (no request session available in
@@ -77,34 +77,6 @@ def attachment_out(a: Attachment) -> AttachmentOut:
 # ---------------------------------------------------------------------------
 
 
-async def validate_upload(file: UploadFile, data: bytes) -> tuple[str, str]:
-    """Returns (media_type, real_mime) or raises a domain error."""
-    real_mime = _sniff_mime(data)
-    if real_mime is None:
-        raise UnsupportedMediaTypeError("unrecognised file format")
-
-    if real_mime in settings.allowed_image_mimes:
-        if len(data) > settings.max_image_bytes:
-            raise FileTooLargeError(
-                f"image exceeds {settings.max_image_bytes // 1_000_000} MB limit"
-            )
-        return "image", real_mime
-
-    if real_mime in settings.allowed_video_mimes:
-        if len(data) > settings.max_video_bytes:
-            raise FileTooLargeError(
-                f"video exceeds {settings.max_video_bytes // 1_000_000} MB limit"
-            )
-        duration = await _probe_duration(data, real_mime)
-        if duration is not None and duration > settings.max_video_duration_seconds:
-            raise FileTooLargeError(
-                f"video exceeds {settings.max_video_duration_seconds}s duration limit"
-            )
-        return "video", real_mime
-
-    raise UnsupportedMediaTypeError(f"file type not allowed: {real_mime}")
-
-
 async def stage_upload(file: UploadFile) -> StagedUpload:
     """Stream an incoming upload to disk and validate it without retaining it in RAM.
 
@@ -148,34 +120,14 @@ async def stage_upload(file: UploadFile) -> StagedUpload:
                 )
             return StagedUpload(path, "video", real_mime, total)
         raise UnsupportedMediaTypeError(f"file type not allowed: {real_mime}")
-    except Exception:
+    except BaseException:
+        # asyncio.CancelledError inherits BaseException. A client that
+        # disconnects mid-upload must therefore take the same cleanup path as
+        # validation/I/O failures, otherwise its partially staged file leaks
+        # onto the worker filesystem.
         if path is not None:
             path.unlink(missing_ok=True)
         raise
-
-
-async def _probe_duration(data: bytes, mime: str) -> float | None:
-    """Run ffprobe to get video duration; returns None on failure."""
-    ext = ".mp4" if "mp4" in mime else ".webm" if "webm" in mime else ".mov"
-    with tempfile.NamedTemporaryFile(suffix=ext, delete=False) as f:
-        f.write(data)
-        tmp_path = f.name
-    try:
-        result = await asyncio.to_thread(
-            subprocess.run,
-            ["ffprobe", "-v", "quiet", "-print_format", "json", "-show_format", tmp_path],
-            capture_output=True,
-            timeout=30,
-        )
-        if result.returncode != 0:
-            return None
-        info = json.loads(result.stdout)
-        raw = info.get("format", {}).get("duration", 0)
-        return float(raw) or None
-    except (OSError, ValueError, subprocess.TimeoutExpired):
-        return None
-    finally:
-        Path(tmp_path).unlink(missing_ok=True)
 
 
 async def _probe_duration_path(path: Path) -> float | None:

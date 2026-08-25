@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends
 from app.api.deps import (
     CurrentUserDep,
     PageParamsDep,
+    ResourceId,
     SessionDep,
     rate_limit_state_write,
 )
@@ -40,7 +41,7 @@ async def mark_all_read(
     "/{notification_id}/read", status_code=204, dependencies=[Depends(rate_limit_state_write)]
 )
 async def mark_read(
-    notification_id: int, session: SessionDep, user: CurrentUserDep
+    notification_id: ResourceId, session: SessionDep, user: CurrentUserDep
 ) -> None:
     # Someone else's id is a 404, not a 403 — see the service docstring.
     await notifications_service.mark_read(session, user.id, notification_id)

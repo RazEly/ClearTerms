@@ -8,6 +8,7 @@ from app.api.deps import (
     CurrentUserDep,
     IdPageParamsDep,
     PageParamsDep,
+    ResourceId,
     SessionDep,
     rate_limit_comment,
     rate_limit_forum_mutation,
@@ -53,7 +54,7 @@ async def upload_attachment(
 
 @router.get("/attachments/{attachment_id}", response_model=AttachmentOut)
 async def get_attachment(
-    attachment_id: int, session: SessionDep, user: CurrentUserDep
+    attachment_id: ResourceId, session: SessionDep, user: CurrentUserDep
 ) -> AttachmentOut:
     return await forum_service.get_attachment(session, user.id, attachment_id)
 
@@ -64,7 +65,7 @@ async def get_attachment(
     dependencies=[Depends(rate_limit_state_write)],
 )
 async def cancel_attachment(
-    attachment_id: int, session: SessionDep, user: CurrentUserDep
+    attachment_id: ResourceId, session: SessionDep, user: CurrentUserDep
 ) -> None:
     await forum_service.cancel_attachment(session, user.id, attachment_id)
 
@@ -106,14 +107,14 @@ async def my_vote_totals(session: SessionDep, user: CurrentUserDep) -> MyVoteTot
 
 @router.get("/posts/{post_id}", response_model=PostDetail)
 async def get_post(
-    post_id: int, session: SessionDep, user: CurrentUserDep
+    post_id: ResourceId, session: SessionDep, user: CurrentUserDep
 ) -> PostDetail:
     return await forum_service.get_post_detail(session, user.id, post_id)
 
 
 @router.get("/posts/{post_id}/comments", response_model=Page[CommentOut])
 async def list_comments(
-    post_id: int, session: SessionDep, user: CurrentUserDep, page: PageParamsDep
+    post_id: ResourceId, session: SessionDep, user: CurrentUserDep, page: PageParamsDep
 ) -> Page[CommentOut]:
     return await forum_service.list_post_comments(
         session, user.id, post_id, page.limit, page.cursor
@@ -125,7 +126,7 @@ async def list_comments(
     status_code=204,
     dependencies=[Depends(rate_limit_forum_mutation)],
 )
-async def delete_post(post_id: int, session: SessionDep, user: CurrentUserDep) -> None:
+async def delete_post(post_id: ResourceId, session: SessionDep, user: CurrentUserDep) -> None:
     await forum_service.delete_post(session, user.id, post_id)
 
 
@@ -136,7 +137,7 @@ async def delete_post(post_id: int, session: SessionDep, user: CurrentUserDep) -
     dependencies=[Depends(rate_limit_comment)],
 )
 async def add_comment(
-    post_id: int, body: CommentCreate, session: SessionDep, user: CurrentUserDep
+    post_id: ResourceId, body: CommentCreate, session: SessionDep, user: CurrentUserDep
 ) -> CommentOut:
     return await forum_service.add_comment(
         session, user, post_id, body.body, body.attachment_ids
@@ -149,7 +150,7 @@ async def add_comment(
     dependencies=[Depends(rate_limit_forum_mutation)],
 )
 async def edit_comment(
-    comment_id: int, body: CommentUpdate, session: SessionDep, user: CurrentUserDep
+    comment_id: ResourceId, body: CommentUpdate, session: SessionDep, user: CurrentUserDep
 ) -> CommentOut:
     return await forum_service.edit_comment(session, user, comment_id, body.body)
 
@@ -160,7 +161,7 @@ async def edit_comment(
     dependencies=[Depends(rate_limit_forum_mutation)],
 )
 async def delete_comment(
-    comment_id: int, session: SessionDep, user: CurrentUserDep
+    comment_id: ResourceId, session: SessionDep, user: CurrentUserDep
 ) -> None:
     await forum_service.delete_comment(session, user.id, comment_id)
 
@@ -171,7 +172,7 @@ async def delete_comment(
     dependencies=[Depends(rate_limit_vote)],
 )
 async def vote_post(
-    post_id: int, body: VoteRequest, session: SessionDep, user: CurrentUserDep
+    post_id: ResourceId, body: VoteRequest, session: SessionDep, user: CurrentUserDep
 ) -> VoteResponse:
     return await forum_service.vote_post(session, user.id, post_id, body.value)
 
@@ -182,14 +183,14 @@ async def vote_post(
     dependencies=[Depends(rate_limit_vote)],
 )
 async def vote_comment(
-    comment_id: int, body: VoteRequest, session: SessionDep, user: CurrentUserDep
+    comment_id: ResourceId, body: VoteRequest, session: SessionDep, user: CurrentUserDep
 ) -> VoteResponse:
     return await forum_service.vote_comment(session, user.id, comment_id, body.value)
 
 
 @router.get("/posts/{post_id}/votes", response_model=Page[VoterOut])
 async def list_post_voters(
-    post_id: int,
+    post_id: ResourceId,
     session: SessionDep,
     user: CurrentUserDep,
     page: IdPageParamsDep,
@@ -203,7 +204,7 @@ async def list_post_voters(
 
 @router.get("/comments/{comment_id}/votes", response_model=Page[VoterOut])
 async def list_comment_voters(
-    comment_id: int,
+    comment_id: ResourceId,
     session: SessionDep,
     user: CurrentUserDep,
     page: IdPageParamsDep,

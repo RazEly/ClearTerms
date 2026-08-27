@@ -16,16 +16,17 @@ pytestmark = pytest.mark.system
 
 
 def test_base_stack_is_private_and_cpu_compatible() -> None:
-    """All host ports are loopback-only; CPU defaults and GPU are opt-in."""
+    """Host ports default to loopback; direct web/media access is opt-in."""
     for mapping in (
         "127.0.0.1:5432:5432",
-        "127.0.0.1:9000:9000",
         "127.0.0.1:9001:9001",
         "127.0.0.1:11434:11434",
         "127.0.0.1:8000:8000",
-        "127.0.0.1:5173:8080",
     ):
         assert mapping in COMPOSE
+    assert "${CLEARTERMS_MEDIA_BIND_ADDRESS:-127.0.0.1}:9000:9000" in COMPOSE
+    assert "${CLEARTERMS_WEB_BIND_ADDRESS:-127.0.0.1}:5173:8080" in COMPOSE
+    assert "${CLEARTERMS_S3_PUBLIC_ENDPOINT_URL:-http://localhost:9000}" in COMPOSE
     assert "driver: nvidia" not in COMPOSE
     assert "driver: nvidia" in GPU_COMPOSE
     assert "CLEARTERMS_JWT_SECRET: ${CLEARTERMS_JWT_SECRET:-" in COMPOSE

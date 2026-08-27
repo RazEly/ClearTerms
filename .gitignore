@@ -28,5 +28,6 @@ seed-preview/
 .env
 backups/
 .claude/
+skills-lock.json
 
 report/

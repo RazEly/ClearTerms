@@ -134,3 +134,36 @@ This is deliberately a single-VM design: it has no public domain, TLS
 termination, high availability, managed backups, or Chrome Web Store release.
 Adding any of those is a separate deployment model, not a prerequisite for this
 private SSH-tunnel workflow.
+
+## 6. Enable GitHub Actions CD
+
+The repository includes `.github/workflows/cd.yml`. It deploys the exact
+commit that passed the `CI` workflow on `main`, using SSH to update the existing
+VM checkout and run `scripts/deploy-vm.sh`. A `workflow_dispatch` trigger is
+also available for an intentional retry or a commit SHA that is reachable from
+`main`.
+
+Create a GitHub Actions environment named `azure-vm` and add these
+**environment secrets**:
+
+| Secret | Value |
+| --- | --- |
+| `VM_HOST` | The VM's DNS name or public IP address. |
+| `VM_USER` | The existing SSH deploy user. |
+| `VM_DEPLOY_PATH` | Absolute path to the existing repository clone on the VM, for example `/srv/clearterms`. |
+| `VM_SSH_PRIVATE_KEY` | A dedicated private SSH key for Actions; put its public key in the deploy user's `~/.ssh/authorized_keys` on the VM. |
+| `VM_SSH_KNOWN_HOSTS` | The VM host key line, generated from a trusted connection with `ssh-keyscan -H <vm-host>`. Verify its fingerprint out of band before storing it. |
+| `VM_RUNTIME` | Optional: `gpu` (default) or `cpu`. |
+
+Use a dedicated key without a passphrase because GitHub Actions has no
+interactive prompt. Restrict it in `authorized_keys` where practical (for
+example, to GitHub-hosted runner address ranges only if your network policy can
+maintain that list). Keep the VM clone owned by `VM_USER`, retain its ignored
+`.env`, and do not make tracked edits directly in that clone: CD intentionally
+refuses to overwrite tracked local changes. Its `origin` remote must also be
+fetchable by `VM_USER`; for a private repository, give that user a separate
+read-only GitHub deploy key or another non-interactive read credential.
+
+The workflow uses strict host-key verification; it never trusts a key obtained
+during the deploy. Add environment protection rules in GitHub if you want an
+approval before production deploys.

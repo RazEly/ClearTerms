@@ -1,0 +1,118 @@
+name: CD
+
+on:
+  # Deploy only the exact main commit whose CI run completed successfully.
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  # Provides a deliberate retry path after a VM-side issue, without bypassing
+  # the normal CI gate for pushes.
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Commit SHA reachable from origin/main to deploy
+        required: true
+        default: main
+        type: string
+      runtime:
+        description: VM runtime mode
+        required: true
+        default: gpu
+        type: choice
+        options: [gpu, cpu]
+
+# This workflow needs no GitHub token access; all VM access is through its
+# environment-scoped SSH credentials.
+permissions: {}
+
+# A later successful CI run waits rather than interrupting a running database
+# migration or Compose update on the single VM.
+concurrency:
+  group: azure-vm-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to Azure VM
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_branch == 'main')
+    runs-on: ubuntu-latest
+    # Create this GitHub environment and put the secrets below in it. Environment
+    # protection rules can require approval before an otherwise-ready deploy.
+    environment: azure-vm
+    env:
+      VM_HOST: ${{ secrets.VM_HOST }}
+      VM_USER: ${{ secrets.VM_USER }}
+      VM_DEPLOY_PATH: ${{ secrets.VM_DEPLOY_PATH }}
+      VM_SSH_PRIVATE_KEY: ${{ secrets.VM_SSH_PRIVATE_KEY }}
+      VM_SSH_KNOWN_HOSTS: ${{ secrets.VM_SSH_KNOWN_HOSTS }}
+      VM_RUNTIME: ${{ github.event_name == 'workflow_dispatch' && inputs.runtime || secrets.VM_RUNTIME || 'gpu' }}
+      VM_DEPLOY_REF: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || inputs.ref }}
+    steps:
+      - name: Validate deployment configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          for variable in VM_HOST VM_USER VM_DEPLOY_PATH VM_SSH_PRIVATE_KEY VM_SSH_KNOWN_HOSTS VM_DEPLOY_REF; do
+            if [[ -z "${!variable}" ]]; then
+              echo "Required deployment configuration is missing: $variable" >&2
+              exit 1
+            fi
+          done
+
+      - name: Configure SSH
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$HOME/.ssh"
+          printf '%s\n' "$VM_SSH_PRIVATE_KEY" > "$HOME/.ssh/azure_vm_deploy"
+          printf '%s\n' "$VM_SSH_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+
+      - name: Update and deploy the tested revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          ssh \
+            -i "$HOME/.ssh/azure_vm_deploy" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
+            "$VM_USER@$VM_HOST" \
+            bash -s -- "$VM_DEPLOY_PATH" "$VM_DEPLOY_REF" "$VM_RUNTIME" <<'REMOTE'
+          set -euo pipefail
+          deploy_path="$1"
+          deploy_ref="$2"
+          runtime="$3"
+
+          case "$runtime" in
+            gpu|cpu) ;;
+            *) echo "VM_RUNTIME must be gpu or cpu, got: $runtime" >&2; exit 2 ;;
+          esac
+
+          if [[ ! -d "$deploy_path/.git" ]]; then
+            echo "VM_DEPLOY_PATH is not a Git checkout: $deploy_path" >&2
+            exit 1
+          fi
+
+          # A VM checkout is deployment state, not an editing workspace. Refuse
+          # to overwrite any tracked local changes while leaving .env and other
+          # ignored VM configuration untouched.
+          if ! git -C "$deploy_path" diff --quiet || ! git -C "$deploy_path" diff --cached --quiet; then
+            echo "Refusing to deploy over tracked local changes in $deploy_path" >&2
+            exit 1
+          fi
+
+          git -C "$deploy_path" fetch --prune origin main
+          # The dispatch default names the remote-tracking branch explicitly;
+          # other accepted values are immutable commit SHAs from main history.
+          if [[ "$deploy_ref" == "main" ]]; then
+            deploy_ref="$(git -C "$deploy_path" rev-parse origin/main)"
+          fi
+          git -C "$deploy_path" cat-file -e "$deploy_ref^{commit}"
+          git -C "$deploy_path" checkout --detach "$deploy_ref"
+          "$deploy_path/scripts/deploy-vm.sh" "$runtime"
+          REMOTE

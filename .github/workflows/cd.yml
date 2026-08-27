@@ -107,10 +107,12 @@ jobs:
           fi
 
           git -C "$deploy_path" fetch --prune origin main
-          # The dispatch default names the remote-tracking branch explicitly;
-          # other accepted values are immutable commit SHAs from main history.
+          # Resolve the dispatch default through the fully qualified remote ref.
+          # A VM may have an old local branch literally named `origin/main`;
+          # `git rev-parse origin/main` would treat that name ambiguously and
+          # could deploy the wrong revision.
           if [[ "$deploy_ref" == "main" ]]; then
-            deploy_ref="$(git -C "$deploy_path" rev-parse origin/main)"
+            deploy_ref="$(git -C "$deploy_path" rev-parse refs/remotes/origin/main)"
           fi
           git -C "$deploy_path" cat-file -e "$deploy_ref^{commit}"
           git -C "$deploy_path" checkout --detach "$deploy_ref"

@@ -1,10 +1,12 @@
-// Single source of truth for the JS side. NOTE: the origins here are duplicated
-// in public/manifest.json (host_permissions + content_scripts matches) because
-// the manifest can't read JS constants — keep the two in sync, and add prod
-// origins to BOTH when deploying.
+// The build injects this value from CLEARTERMS_WEB_ORIGIN. build.mjs also writes
+// it to the generated manifest's host permission and content-script match, so
+// the web and extension origins cannot drift apart.
+declare const CLEARTERMS_WEB_ORIGIN: string
 
-export const BACKEND_ORIGIN = 'http://localhost:8000'
-export const WEB_ORIGIN = 'http://localhost:5173'
+export const WEB_ORIGIN = CLEARTERMS_WEB_ORIGIN
+// The frontend proxies API requests, so direct VM access needs no public
+// backend port. It also leaves the private SSH-tunnel workflow working.
+export const BACKEND_ORIGIN = `${WEB_ORIGIN}/api`
 
 export const LOGIN_PATH = '/login'
 export const ANALYZE_PATH = '/analyze'

@@ -37,15 +37,17 @@ rebuild.
 
 ## Config / origins
 
-Dev origins live in two places that **must stay in sync** (the manifest can't
-read JS constants):
+The extension has one build-time origin setting. It defaults to
+`http://localhost:5173`; the build writes the same value into the JavaScript,
+manifest host permission, and content-script match. The backend is reached
+through the frontend's `/api` proxy, so it needs no separate public port.
 
-- `src/config.ts` — `BACKEND_ORIGIN`, `WEB_ORIGIN`, etc.
-- `public/manifest.json` — `host_permissions` + `content_scripts[].matches`.
+For direct VM access, build with the reachable web origin (the port is part of
+the origin):
 
-Defaults: backend `http://localhost:8000`, web app `http://localhost:5173`. Add
-production origins to **both** when deploying.
+```bash
+CLEARTERMS_WEB_ORIGIN=http://<VM_PUBLIC_IP>:5173 npm run build
+```
 
-For the private VM workflow, keep these localhost defaults and use the SSH
-tunnels in [the VM deployment guide](../docs/vm-deployment.md). This is the
-supported way to run the unpacked extension against a private VM.
+For the private VM workflow, keep the localhost default and use the SSH tunnel
+in [the VM deployment guide](../docs/vm-deployment.md).

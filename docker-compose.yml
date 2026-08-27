@@ -10,9 +10,10 @@ x-backend-environment: &backend-environment
   # Reach Ollama by service name now that it runs in the compose graph.
   CLEARTERMS_OLLAMA_BASE_URL: http://ollama:11434
   # MinIO — internal endpoint for backend put/get; public endpoint for presigned URLs.
-  # The browser reaches this through its local SSH tunnel.
+  # Defaults keep the browser on its local SSH tunnel. Set the public endpoint
+  # when deliberately allowing direct VM access.
   CLEARTERMS_S3_ENDPOINT_URL: http://minio:9000
-  CLEARTERMS_S3_PUBLIC_ENDPOINT_URL: http://localhost:9000
+  CLEARTERMS_S3_PUBLIC_ENDPOINT_URL: ${CLEARTERMS_S3_PUBLIC_ENDPOINT_URL:-http://localhost:9000}
   # Use the MinIO root creds explicitly — don't fall through to config.py defaults.
   CLEARTERMS_S3_ACCESS_KEY: ${MINIO_ROOT_USER:-clearterms}
   CLEARTERMS_S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-4101fa0c2fbcc934251052f7e280cc0b8655837e1e95825703d8307ed2dde5dd}
@@ -49,7 +50,7 @@ services:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-clearterms}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-4101fa0c2fbcc934251052f7e280cc0b8655837e1e95825703d8307ed2dde5dd}
     ports:
-      - "127.0.0.1:9000:9000"   # S3 API (presigned URLs hit this through SSH)
+      - "${CLEARTERMS_MEDIA_BIND_ADDRESS:-127.0.0.1}:9000:9000" # S3 API / presigned URLs
       - "127.0.0.1:9001:9001"   # MinIO console (optional SSH tunnel)
     volumes:
       - minio_data:/data
@@ -160,7 +161,7 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     ports:
-      - "127.0.0.1:5173:8080"   # local browser / SSH tunnel — 8080 = nginx port
+      - "${CLEARTERMS_WEB_BIND_ADDRESS:-127.0.0.1}:5173:8080" # 8080 = nginx port
     depends_on:
       # Nginx may start as soon as the backend container exists. It retries
       # upstream connections naturally; a permanent Docker health probe here

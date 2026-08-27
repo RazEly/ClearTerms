@@ -20,13 +20,10 @@
     "service_worker": "background.js"
   },
   "permissions": ["storage", "scripting", "activeTab"],
-  "host_permissions": [
-    "http://localhost:8000/*",
-    "http://localhost:5173/*"
-  ],
+  "host_permissions": [],
   "content_scripts": [
     {
-      "matches": ["http://localhost:5173/*"],
+      "matches": [],
       "js": ["content-token.js"],
       "run_at": "document_idle"
     }

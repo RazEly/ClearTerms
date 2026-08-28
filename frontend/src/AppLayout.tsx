@@ -12,7 +12,11 @@ import { useDisclosure } from '@mantine/hooks'
 import { useQuery } from '@tanstack/react-query'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
 
-import { getUnreadTotal, unreadKey } from './api/messages'
+import {
+  getUnreadTotal,
+  MESSAGE_POLL_INTERVAL,
+  unreadKey,
+} from './api/messages'
 import classes from './AppLayout.module.css'
 import { useAuth } from './auth/useAuth'
 import { NotificationBell } from './components/NotificationBell'
@@ -42,13 +46,12 @@ export function AppLayout() {
   const { pathname } = useLocation()
   const [asideOpened, { toggle: toggleAside, close: closeAside }] =
     useDisclosure(false)
-  // Polled so a message that arrives while the user sits on another section
-  // still shows up; MessagesPage also invalidates this on mount, so opening
-  // the inbox refreshes it immediately rather than waiting out the interval.
+  // The same short interval as the inbox/thread means a message is visible
+  // from any section without a manual page refresh.
   const { data: unread } = useQuery({
     queryKey: unreadKey,
     queryFn: getUnreadTotal,
-    refetchInterval: 30_000,
+    refetchInterval: MESSAGE_POLL_INTERVAL,
   })
   const unreadCount = unread?.unread_count ?? 0
   // Polls the notification feed and toasts new events. Called for that side

@@ -20,7 +20,7 @@ import {
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 
 import {
@@ -28,6 +28,7 @@ import {
   getConversation,
   listConversations,
   listMessages,
+  MESSAGE_POLL_INTERVAL,
   markRead,
   sendMessage,
   startConversation,
@@ -43,6 +44,7 @@ import { PageHeader } from '../components/PageHeader'
 import { Pager } from '../components/Pager'
 import { MAX_EMAIL_CHARS, MAX_MESSAGE_BODY_CHARS } from '../lib/limits'
 import { useKeysetPages } from '../lib/useKeysetPages'
+import classes from './MessagesPage.module.css'
 
 const PAGE_SIZE = 15
 const OLDER_PAGE_SIZE = 30
@@ -62,6 +64,7 @@ function ConversationList({
     queryKey: [...conversationsKey, pages.cursor],
     queryFn: () => listConversations(PAGE_SIZE, pages.cursor),
     placeholderData: keepPreviousData,
+    refetchInterval: MESSAGE_POLL_INTERVAL,
   })
 
   if (isPending) {
@@ -147,11 +150,16 @@ function Thread({ conversationId }: { conversationId: number }) {
   // Pages fetched by "Load older", oldest-first once reversed for display.
   const [older, setOlder] = useState<MessageOut[]>([])
   const [olderCursor, setOlderCursor] = useState<string | null>(null)
+  const messagesViewportRef = useRef<HTMLDivElement>(null)
+  const followNewestMessageRef = useRef(true)
+  const olderCursorInitializedRef = useRef(false)
+  const previousNewestPageRef = useRef<MessageOut[]>([])
 
   const threadKey = ['conversation', conversationId]
   const { data, isPending, error } = useQuery({
     queryKey: threadKey,
     queryFn: () => getConversation(conversationId),
+    refetchInterval: MESSAGE_POLL_INTERVAL,
   })
 
   // A fresh thread resets the accumulated older pages, or they would bleed
@@ -159,6 +167,9 @@ function Thread({ conversationId }: { conversationId: number }) {
   useEffect(() => {
     setOlder([])
     setOlderCursor(null)
+    olderCursorInitializedRef.current = false
+    previousNewestPageRef.current = []
+    followNewestMessageRef.current = true
     setDraft('')
     // Switching threads must drop staged attachments too, or they would be
     // claimed by the next message in a different conversation.
@@ -167,8 +178,44 @@ function Thread({ conversationId }: { conversationId: number }) {
   }, [conversationId])
 
   useEffect(() => {
-    if (data) setOlderCursor(data.messages_next_cursor)
+    if (!data) return
+
+    // The cursor is the boundary immediately before the first page we opened.
+    // Keep it stable across live refreshes, otherwise every refresh would make
+    // "Load older" repeat a page the reader already loaded.
+    if (!olderCursorInitializedRef.current) {
+      setOlderCursor(data.messages_next_cursor)
+      olderCursorInitializedRef.current = true
+    }
+
+    // A newer first page can push messages off its trailing edge. Retain those
+    // messages alongside explicitly loaded older pages so polling never creates
+    // a hole in a long conversation.
+    setOlder((previousOlder) => {
+      const currentIds = new Set(data.messages.map((message) => message.id))
+      const byId = new Map<number, MessageOut>()
+      for (const message of [...previousOlder, ...previousNewestPageRef.current]) {
+        if (!currentIds.has(message.id)) byId.set(message.id, message)
+      }
+      return [...byId.values()].sort((a, b) => {
+        const time = Date.parse(b.created_at) - Date.parse(a.created_at)
+        return time || b.id - a.id
+      })
+    })
+    previousNewestPageRef.current = data.messages
   }, [data])
+
+  const messages = data ? [...data.messages, ...older].reverse() : []
+  const newestMessageId = messages.at(-1)?.id
+
+  // Stay with a live conversation when the reader is already at its newest
+  // entry, but never pull someone away from older messages they are reading.
+  useEffect(() => {
+    const viewport = messagesViewportRef.current
+    if (viewport && followNewestMessageRef.current) {
+      viewport.scrollTop = viewport.scrollHeight
+    }
+  }, [newestMessageId])
 
   // Opening a thread clears its unread messages; the inbox badge and the nav
   // badge both key off queries this invalidates.
@@ -181,9 +228,12 @@ function Thread({ conversationId }: { conversationId: number }) {
     },
   })
   const { mutate: markThreadRead } = read
+  const hasUnreadIncoming = data?.messages.some(
+    (message) => message.sender_email !== email && message.read_at === null,
+  )
   useEffect(() => {
-    if (data) markThreadRead()
-  }, [data, markThreadRead])
+    if (hasUnreadIncoming) markThreadRead()
+  }, [hasUnreadIncoming, markThreadRead])
 
   const send = useMutation({
     mutationFn: (body: string) =>
@@ -222,13 +272,12 @@ function Thread({ conversationId }: { conversationId: number }) {
 
   // The API returns newest-first; reverse so the thread reads top-old to
   // bottom-new the way a conversation is actually read.
-  const messages = [...data.messages, ...older].reverse()
   const tooLong = draft.length > MAX_MESSAGE_BODY_CHARS
   // An attachment with no caption is a message; empty text alone is not.
   const canSend = Boolean(draft.trim()) || attachmentIds.length > 0
 
   return (
-    <Stack h="100%" gap="sm">
+    <Stack h="100%" gap="sm" className={classes.thread}>
       <Text fw={600}>{data.other_email}</Text>
       {olderCursor && (
         <Button
@@ -240,7 +289,17 @@ function Thread({ conversationId }: { conversationId: number }) {
           Load older messages
         </Button>
       )}
-      <Stack gap="xs" style={{ flex: 1 }}>
+      <Stack
+        ref={messagesViewportRef}
+        gap="xs"
+        className={classes.messageList}
+        aria-label="Message history"
+        onScroll={(event) => {
+          const viewport = event.currentTarget
+          followNewestMessageRef.current =
+            viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight < 48
+        }}
+      >
         {messages.length === 0 && (
           <Text size="sm" c="dimmed">
             No messages yet — say something.
@@ -414,15 +473,15 @@ export function MessagesPage() {
   const open = (id: number) => navigate(`/messages/${id}`)
 
   return (
-    <Container size="md">
+    <Container size="md" className={classes.page}>
       <PageHeader
         eyebrow="§4 · Messages"
         title="Messages"
         description="Direct messages between members."
       />
-      <Grid>
-        <Grid.Col span={{ base: 12, sm: 4 }}>
-          <Paper withBorder p="md" h="100%">
+      <Grid className={classes.grid}>
+        <Grid.Col span={{ base: 12, sm: 4 }} className={classes.column}>
+          <Paper withBorder p="md" h="100%" className={classes.panel}>
             <Text size="xs" c="dimmed" tt="uppercase" mb="xs">
               Conversations
             </Text>
@@ -432,8 +491,13 @@ export function MessagesPage() {
             </Stack>
           </Paper>
         </Grid.Col>
-        <Grid.Col span={{ base: 12, sm: 8 }}>
-          <Paper withBorder p="md" h="100%" mih={280}>
+        <Grid.Col span={{ base: 12, sm: 8 }} className={classes.column}>
+          <Paper
+            withBorder
+            p="md"
+            mih={280}
+            className={`${classes.panel} ${classes.threadPanel}`}
+          >
             {selectedId === null ? (
               <Stack justify="center" align="center" h="100%" gap={4}>
                 <Text fw={600}>No conversation open</Text>

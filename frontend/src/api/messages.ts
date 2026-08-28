@@ -13,6 +13,9 @@ import type {
 // rather than in a page so a component file only exports components.
 export const conversationsKey = ['conversations']
 export const unreadKey = ['messages', 'unread']
+// Keeps inbox, open threads, and the navigation badge in step while the
+// browser is active. React Query suspends interval refetching in background tabs.
+export const MESSAGE_POLL_INTERVAL = 5_000
 
 // One keyset page of the inbox, most recent activity first.
 export function listConversations(

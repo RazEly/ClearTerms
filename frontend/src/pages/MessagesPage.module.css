@@ -1,0 +1,61 @@
+/* A message thread is a bounded reading pane: only its transcript scrolls,
+   while the recipient and composer remain available. */
+.page {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(
+    100dvh - var(--app-shell-header-height) - (2 * var(--mantine-spacing-lg))
+  );
+}
+
+.grid {
+  flex: 1;
+  min-height: 0;
+}
+
+.column {
+  min-height: 0;
+}
+
+.panel {
+  min-height: 0;
+}
+
+.threadPanel {
+  display: flex;
+  flex-direction: column;
+  height: min(42rem, calc(100dvh - 12rem));
+  min-height: 18rem;
+}
+
+.thread {
+  min-height: 0;
+}
+
+.messageList {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding-right: var(--mantine-spacing-xs);
+  scrollbar-gutter: stable;
+}
+
+@media (min-width: 48em) {
+  .page {
+    height: calc(
+      100dvh - var(--app-shell-header-height) - (2 * var(--mantine-spacing-lg))
+    );
+  }
+
+  .grid,
+  .column {
+    display: flex;
+  }
+
+  .panel,
+  .threadPanel {
+    flex: 1;
+    height: auto;
+  }
+}

@@ -83,8 +83,7 @@ if [[ -n "$public_ip" ]]; then
   # loopback-only by default.
   export CLEARTERMS_FRONTEND_BIND_ADDRESS=0.0.0.0
   export CLEARTERMS_FRONTEND_PORT=80
-  export CLEARTERMS_MINIO_BIND_ADDRESS=0.0.0.0
-  export CLEARTERMS_S3_PUBLIC_ENDPOINT_URL="http://${public_ip}:9000"
+  export CLEARTERMS_S3_PUBLIC_ENDPOINT_URL="http://${public_ip}/media"
 fi
 
 # Persist a unique set of credentials before Compose initializes any volume.
@@ -111,7 +110,7 @@ docker compose "${compose_files[@]}" up --detach --build --remove-orphans
 for attempt in $(seq 1 90); do
   if curl --fail --silent --show-error http://127.0.0.1:8000/ready >/dev/null; then
     if [[ -n "$public_ip" ]]; then
-      echo "ClearTerms is ready at http://${public_ip} (media: http://${public_ip}:9000)."
+      echo "ClearTerms is ready at http://${public_ip} (media: http://${public_ip}/media)."
     else
       echo "ClearTerms is ready. Open it through the SSH tunnel at http://localhost:5173."
     fi

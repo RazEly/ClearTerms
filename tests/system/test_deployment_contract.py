@@ -15,6 +15,8 @@ GPU_COMPOSE = (ROOT / "docker-compose.gpu.yml").read_text()
 BACKEND_DOCKERFILE = (ROOT / "backend" / "Dockerfile").read_text()
 RUN_SCRIPT = (ROOT / "run.sh").read_text()
 DEPLOY_SCRIPT = (ROOT / "scripts" / "deploy-vm.sh").read_text()
+NGINX_CONFIG = (ROOT / "frontend" / "nginx.conf").read_text()
+VITE_CONFIG = (ROOT / "frontend" / "vite.config.ts").read_text()
 pytestmark = pytest.mark.system
 
 
@@ -35,7 +37,7 @@ def test_base_stack_is_private_and_cpu_compatible() -> None:
         '${CLEARTERMS_FRONTEND_BIND_ADDRESS:-127.0.0.1}:'
         '${CLEARTERMS_FRONTEND_PORT:-5173}:8080'
     ) in COMPOSE
-    assert "CLEARTERMS_S3_PUBLIC_ENDPOINT_URL:-http://localhost:9000" in COMPOSE
+    assert "CLEARTERMS_S3_PUBLIC_ENDPOINT_URL:-http://localhost:5173/media" in COMPOSE
     assert "driver: nvidia" not in COMPOSE
     assert "driver: nvidia" in GPU_COMPOSE
     assert "CLEARTERMS_JWT_SECRET: ${CLEARTERMS_JWT_SECRET:-dev-jwt-secret-" in COMPOSE
@@ -93,14 +95,14 @@ def test_deploy_script_exposes_explicit_cpu_and_gpu_modes() -> None:
     assert "compose_files+=(-f docker-compose.gpu.yml)" in DEPLOY_SCRIPT
 
 
-def test_public_mode_is_explicit_and_only_changes_frontend_and_media() -> None:
-    """CD must opt in with a valid IP; the deploy does not persist public config."""
+def test_public_mode_is_explicit_and_only_changes_frontend_origin() -> None:
+    """CD must opt in with a valid IP; MinIO remains private and config is transient."""
     assert "--public-ip" in DEPLOY_SCRIPT
     assert "is_ipv4()" in DEPLOY_SCRIPT
     assert "CLEARTERMS_FRONTEND_BIND_ADDRESS=0.0.0.0" in DEPLOY_SCRIPT
     assert "CLEARTERMS_FRONTEND_PORT=80" in DEPLOY_SCRIPT
-    assert "CLEARTERMS_MINIO_BIND_ADDRESS=0.0.0.0" in DEPLOY_SCRIPT
-    assert 'CLEARTERMS_S3_PUBLIC_ENDPOINT_URL="http://${public_ip}:9000"' in DEPLOY_SCRIPT
+    assert "CLEARTERMS_MINIO_BIND_ADDRESS=0.0.0.0" not in DEPLOY_SCRIPT
+    assert 'CLEARTERMS_S3_PUBLIC_ENDPOINT_URL="http://${public_ip}/media"' in DEPLOY_SCRIPT
     assert "CLEARTERMS_FORCE_UNIQUE_COMPOSE_SECRETS=1" in DEPLOY_SCRIPT
     assert "set_compose_env \"CLEARTERMS_FRONTEND_BIND_ADDRESS\"" not in DEPLOY_SCRIPT
 
@@ -149,13 +151,12 @@ def _port(service: dict[str, object], target: int) -> dict[str, object]:
     raise AssertionError(f"No port mapping for target {target}")
 
 
-def test_rendered_public_compose_exposes_only_http_and_signed_media() -> None:
+def test_rendered_public_compose_exposes_only_http() -> None:
     rendered = _render_compose(
         {
             "CLEARTERMS_FRONTEND_BIND_ADDRESS": "0.0.0.0",
             "CLEARTERMS_FRONTEND_PORT": "80",
-            "CLEARTERMS_MINIO_BIND_ADDRESS": "0.0.0.0",
-            "CLEARTERMS_S3_PUBLIC_ENDPOINT_URL": "http://203.0.113.10:9000",
+            "CLEARTERMS_S3_PUBLIC_ENDPOINT_URL": "http://203.0.113.10/media",
         }
     )
     services = rendered["services"]
@@ -170,9 +171,18 @@ def test_rendered_public_compose_exposes_only_http_and_signed_media() -> None:
     assert str(_port(frontend, 8080)["published"]) == "80"
     assert _port(frontend, 8080)["host_ip"] == "0.0.0.0"
     assert str(_port(minio, 9000)["published"]) == "9000"
-    assert _port(minio, 9000)["host_ip"] == "0.0.0.0"
+    assert _port(minio, 9000)["host_ip"] == "127.0.0.1"
     assert _port(minio, 9001)["host_ip"] == "127.0.0.1"
     assert _port(backend, 8000)["host_ip"] == "127.0.0.1"
+
+
+def test_same_origin_media_proxy_preserves_the_signed_host_in_all_frontends() -> None:
+    """Neither development nor production should send browsers directly to MinIO."""
+    assert "location /media/" in NGINX_CONFIG
+    assert "proxy_pass http://minio:9000/;" in NGINX_CONFIG
+    assert "proxy_set_header Host $http_host;" in NGINX_CONFIG
+    assert "'/media':" in VITE_CONFIG
+    assert "target: 'http://localhost:9000'" in VITE_CONFIG
 
 
 def test_host_dev_mode_reuses_compose_credentials() -> None:

@@ -72,12 +72,12 @@ security group and VM firewall:
 | Port | Public purpose |
 | --- | --- |
 | 80 | React web application and proxied `/api` requests |
-| 9000 | Private MinIO bucket's presigned media downloads |
 
 Keep 22 restricted and keep 5432, 8000, 9001, and 11434 closed publicly. A
 successful CD deployment serves `http://<VM_IP>/` and creates media links under
-`http://<VM_IP>:9000/`. The MinIO bucket remains private; port 9000 accepts
-only valid signed requests for its stored media.
+`http://<VM_IP>/media/`. Nginx proxies those short-lived presigned URLs to the
+private MinIO service over Docker's internal network; port 9000 remains closed
+to the Internet.
 
 This mode intentionally uses unencrypted HTTP, including login credentials and
 bearer JWTs. Do not use it on networks where those risks are unacceptable.
@@ -90,12 +90,13 @@ The Compose file deliberately uses these loopback-only mappings:
 | --- | --- | --- |
 | 5173 | Web app | Yes |
 | 8000 | API diagnostics only | Normally no |
-| 9000 | Private MinIO presigned media URLs | Yes |
+| 9000 | Private MinIO API | Yes |
 | 9001 | MinIO console | Only for administration |
 | 5432, 11434 | Database and Ollama diagnostics | Normally no |
 
-MinIO's bucket is private. The application supplies short-lived presigned URLs;
-the 9000 tunnel is necessary while an attachment URL is being viewed.
+MinIO's bucket is private. The application supplies short-lived presigned URLs
+under the web app's `/media/` path, so normal attachment viewing requires only
+the web-app connection. The 9000 tunnel is useful for MinIO diagnostics only.
 
 ## 3. Connect the laptop
 
@@ -105,7 +106,6 @@ Run this on the laptop, replacing `deploy@vm.example` with the VM SSH target:
 ssh -N \
   -L 5173:127.0.0.1:5173 \
   -L 8000:127.0.0.1:8000 \
-  -L 9000:127.0.0.1:9000 \
   deploy@vm.example
 ```
 
@@ -116,8 +116,8 @@ For MinIO administration only, add `-L 9001:127.0.0.1:9001` and browse to
 ## 4. Build and load the extension
 
 The default extension build retains the localhost web origin. With the tunnel
-above, web requests and API calls both go through `localhost:5173`; presigned
-media URLs use the 9000 tunnel.
+above, web requests, API calls, and presigned media URLs all go through
+`localhost:5173`.
 
 ```bash
 cd extension

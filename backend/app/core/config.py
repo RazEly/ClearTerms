@@ -142,9 +142,11 @@ class Settings(BaseSettings):
     # real S3 in prod — the boto3 client is endpoint-agnostic).
     # s3_endpoint_url: backend→storage (default localhost for bare uvicorn; docker-compose
     #   overrides to http://minio:9000 so the container reaches MinIO by service name).
-    # s3_public_endpoint_url: host the browser resolves presigned GET URLs against.
+    # s3_public_endpoint_url: frontend media-proxy origin the browser resolves
+    # presigned GET URLs against. Docker Compose overrides the internal endpoint
+    # to the MinIO service while this URL remains same-origin for the browser.
     s3_endpoint_url: str = "http://localhost:9000"
-    s3_public_endpoint_url: str = "http://localhost:9000"
+    s3_public_endpoint_url: str = "http://localhost:5173/media"
     s3_bucket: str = "clearterms-media"
     s3_access_key: str = "minioadmin"
     s3_secret_key: SecretStr = SecretStr("minioadmin")

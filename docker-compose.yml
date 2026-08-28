@@ -17,13 +17,13 @@ x-backend-environment: &backend-environment
   CLEARTERMS_MODEL_VERSION: ${CLEARTERMS_MODEL_VERSION:-qwen2.5-0.5b-v1}
   CLEARTERMS_OLLAMA_FALLBACK_MODEL: ${CLEARTERMS_OLLAMA_FALLBACK_MODEL:-qwen2.5:0.5b}
   CLEARTERMS_OLLAMA_FALLBACK_MODEL_VERSION: ${CLEARTERMS_OLLAMA_FALLBACK_MODEL_VERSION:-qwen2.5-0.5b-v1-fallback}
-  # MinIO — internal endpoint for backend put/get; frontend media-proxy endpoint
-  # for browser presigned URLs. The frontend sends /media requests to MinIO on
-  # Docker's private network, so the S3 API never needs a public host port.
+  # MinIO — internal endpoint for backend put/get; browser-facing origin used
+  # when signing media URLs. The storage wrapper adds /media only after signing,
+  # so the frontend can strip it before forwarding on Docker's private network.
   # The CD deploy script overrides this origin for public-VM mode without
   # persisting it in .env.
   CLEARTERMS_S3_ENDPOINT_URL: http://minio:9000
-  CLEARTERMS_S3_PUBLIC_ENDPOINT_URL: ${CLEARTERMS_S3_PUBLIC_ENDPOINT_URL:-http://localhost:5173/media}
+  CLEARTERMS_S3_PUBLIC_ENDPOINT_URL: ${CLEARTERMS_S3_PUBLIC_ENDPOINT_URL:-http://localhost:5173}
   # Use the MinIO root creds explicitly — don't fall through to config.py defaults.
   CLEARTERMS_S3_ACCESS_KEY: ${MINIO_ROOT_USER:-clearterms}
   CLEARTERMS_S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-dev-password}

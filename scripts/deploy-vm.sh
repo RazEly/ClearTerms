@@ -83,7 +83,7 @@ if [[ -n "$public_ip" ]]; then
   # loopback-only by default.
   export CLEARTERMS_FRONTEND_BIND_ADDRESS=0.0.0.0
   export CLEARTERMS_FRONTEND_PORT=80
-  export CLEARTERMS_S3_PUBLIC_ENDPOINT_URL="http://${public_ip}/media"
+  export CLEARTERMS_S3_PUBLIC_ENDPOINT_URL="http://${public_ip}"
 fi
 
 # Persist a unique set of credentials before Compose initializes any volume.

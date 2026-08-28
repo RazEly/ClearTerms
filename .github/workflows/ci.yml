@@ -148,7 +148,7 @@ jobs:
           MINIO_ROOT_PASSWORD: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
           CLEARTERMS_FRONTEND_BIND_ADDRESS: 0.0.0.0
           CLEARTERMS_FRONTEND_PORT: '80'
-          CLEARTERMS_S3_PUBLIC_ENDPOINT_URL: http://203.0.113.10/media
+          CLEARTERMS_S3_PUBLIC_ENDPOINT_URL: http://203.0.113.10
         run: docker compose config --quiet
 
       - name: Set up Buildx

@@ -17,6 +17,7 @@ RUN_SCRIPT = (ROOT / "run.sh").read_text()
 DEPLOY_SCRIPT = (ROOT / "scripts" / "deploy-vm.sh").read_text()
 NGINX_CONFIG = (ROOT / "frontend" / "nginx.conf").read_text()
 VITE_CONFIG = (ROOT / "frontend" / "vite.config.ts").read_text()
+STORAGE = (ROOT / "backend" / "app" / "core" / "storage.py").read_text()
 pytestmark = pytest.mark.system
 
 
@@ -37,7 +38,7 @@ def test_base_stack_is_private_and_cpu_compatible() -> None:
         '${CLEARTERMS_FRONTEND_BIND_ADDRESS:-127.0.0.1}:'
         '${CLEARTERMS_FRONTEND_PORT:-5173}:8080'
     ) in COMPOSE
-    assert "CLEARTERMS_S3_PUBLIC_ENDPOINT_URL:-http://localhost:5173/media" in COMPOSE
+    assert "CLEARTERMS_S3_PUBLIC_ENDPOINT_URL:-http://localhost:5173" in COMPOSE
     assert "driver: nvidia" not in COMPOSE
     assert "driver: nvidia" in GPU_COMPOSE
     assert "CLEARTERMS_JWT_SECRET: ${CLEARTERMS_JWT_SECRET:-dev-jwt-secret-" in COMPOSE
@@ -102,7 +103,7 @@ def test_public_mode_is_explicit_and_only_changes_frontend_origin() -> None:
     assert "CLEARTERMS_FRONTEND_BIND_ADDRESS=0.0.0.0" in DEPLOY_SCRIPT
     assert "CLEARTERMS_FRONTEND_PORT=80" in DEPLOY_SCRIPT
     assert "CLEARTERMS_MINIO_BIND_ADDRESS=0.0.0.0" not in DEPLOY_SCRIPT
-    assert 'CLEARTERMS_S3_PUBLIC_ENDPOINT_URL="http://${public_ip}/media"' in DEPLOY_SCRIPT
+    assert 'CLEARTERMS_S3_PUBLIC_ENDPOINT_URL="http://${public_ip}"' in DEPLOY_SCRIPT
     assert "CLEARTERMS_FORCE_UNIQUE_COMPOSE_SECRETS=1" in DEPLOY_SCRIPT
     assert "set_compose_env \"CLEARTERMS_FRONTEND_BIND_ADDRESS\"" not in DEPLOY_SCRIPT
 
@@ -156,7 +157,7 @@ def test_rendered_public_compose_exposes_only_http() -> None:
         {
             "CLEARTERMS_FRONTEND_BIND_ADDRESS": "0.0.0.0",
             "CLEARTERMS_FRONTEND_PORT": "80",
-            "CLEARTERMS_S3_PUBLIC_ENDPOINT_URL": "http://203.0.113.10/media",
+            "CLEARTERMS_S3_PUBLIC_ENDPOINT_URL": "http://203.0.113.10",
         }
     )
     services = rendered["services"]
@@ -183,6 +184,7 @@ def test_same_origin_media_proxy_preserves_the_signed_host_in_all_frontends() ->
     assert "proxy_set_header Host $http_host;" in NGINX_CONFIG
     assert "'/media':" in VITE_CONFIG
     assert "target: 'http://localhost:9000'" in VITE_CONFIG
+    assert "return _with_media_prefix(url, settings.s3_public_media_path)" in STORAGE
 
 
 def test_host_dev_mode_reuses_compose_credentials() -> None:

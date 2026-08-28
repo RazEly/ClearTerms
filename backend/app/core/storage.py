@@ -9,6 +9,7 @@ Key scheme: attachments/{attachment_id}/{variant}.{ext}
 
 import asyncio
 from typing import Any, BinaryIO
+from urllib.parse import urlsplit, urlunsplit
 
 import boto3  # type: ignore[import-untyped]
 from botocore.config import Config  # type: ignore[import-untyped]
@@ -134,13 +135,30 @@ async def delete_objects(keys: list[str]) -> None:
 
 
 def presigned_get_url(key: str, ttl: int | None = None) -> str:
-    """Returns a URL the browser can follow (uses public endpoint)."""
+    """Returns a browser URL proxied through the public frontend origin.
+
+    MinIO verifies the canonical S3 object path as part of a SigV4 signature.
+    Therefore sign ``/<bucket>/<key>`` at the public origin first, then add the
+    frontend-only media prefix to the URL the browser receives. Nginx/Vite
+    remove that prefix before forwarding to MinIO, so its observed request is
+    exactly the one that was signed.
+    """
     if _override is not None:
         # In tests presigned URLs are not followed; return a stable placeholder
         return f"http://fake-storage/{key}"
-    client = _get_public()
-    return client.generate_presigned_url(
+    url = _get_public().generate_presigned_url(
         "get_object",
         Params={"Bucket": settings.s3_bucket, "Key": key},
         ExpiresIn=ttl if ttl is not None else settings.media_url_ttl_seconds,
     )
+    return _with_media_prefix(url, settings.s3_public_media_path)
+
+
+def _with_media_prefix(url: str, media_path: str) -> str:
+    """Add a reverse-proxy-only media prefix without changing the signature."""
+    prefix = media_path.strip("/")
+    if not prefix:
+        return url
+    parsed = urlsplit(url)
+    path = f"/{prefix}/{parsed.path.lstrip('/')}"
+    return urlunsplit((parsed.scheme, parsed.netloc, path, parsed.query, parsed.fragment))

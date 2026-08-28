@@ -1,32 +1,112 @@
-/* The paste area is the hero surface — a legal-pad sheet: a full-height red
-   margin rule at the left, text set past it in the document serif. */
-.pasteArea {
-  background-color: var(--mantine-color-white);
-  background-image: linear-gradient(
-    to right,
-    transparent 0,
-    transparent 44px,
-    var(--mantine-color-redline-6) 44px,
-    var(--mantine-color-redline-6) 45px,
-    transparent 45px
-  );
-  border: 1px solid var(--mantine-color-ink-2);
-  border-radius: 2px;
-  padding-left: 60px;
-  font-family: Spectral, Georgia, serif;
-  font-size: 1rem;
-  line-height: 1.7;
+.form {
+  width: 100%;
+}
+
+.workbench {
+  width: min(100%, 880px);
+  margin: 0 auto;
+}
+
+.documentPanel {
+  min-width: 0;
+  padding: clamp(22px, 4vw, 36px);
+  border: 1px solid #dce3ec;
+  border-radius: 18px;
+  background: #fff;
+  box-shadow: 0 16px 36px rgba(29, 42, 67, 0.06);
+}
+
+.panelIntro {
+  display: flex;
+  justify-content: space-between;
+  gap: 18px;
+  align-items: flex-start;
+  margin-bottom: 22px;
+}
+
+.panelIntro h2 {
+  margin: 0;
   color: var(--mantine-color-ink-9);
+  font-family: "Source Serif 4", Georgia, serif;
+  font-size: 1.55rem;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.1;
+}
+
+.optional {
+  flex-shrink: 0;
+  padding: 5px 8px;
+  border: 1px solid #e2e7ee;
+  border-radius: 99px;
+  color: var(--mantine-color-ink-5);
+  font-family: var(--mantine-font-family-monospace);
+  font-size: 0.59rem;
+  letter-spacing: 0.04em;
+}
+
+.pasteArea {
+  min-height: 340px;
+  padding: 20px 24px;
+  border: 1px solid #cfd8e4;
+  border-radius: 12px;
+  background-color: #fbfcfe;
+  box-shadow: inset 0 1px 0 rgba(23, 37, 54, 0.03);
+  color: var(--mantine-color-ink-9);
+  font-family: "Source Serif 4", Georgia, serif;
+  font-size: 1rem;
+  line-height: 1.72;
 }
 
 .pasteArea::placeholder {
-  font-style: italic;
   color: var(--mantine-color-ink-4);
+  font-style: italic;
+}
+
+.sourceField {
+  margin-top: 28px;
+  padding-top: 22px;
+  border-top: 1px solid #e5eaf0;
+}
+
+.submitRow {
+  margin-top: 28px;
 }
 
 .statusLine {
-  font-family: var(--mantine-font-family-monospace);
-  font-size: 0.75rem;
-  letter-spacing: 0.04em;
+  max-width: 34ch;
   color: var(--mantine-color-ink-5);
+  font-size: 0.76rem;
+  line-height: 1.45;
+}
+
+.resultPanel {
+  border-radius: 18px;
+  box-shadow: 0 16px 36px rgba(29, 42, 67, 0.06);
+}
+
+@media (max-width: 46em) {
+  .documentPanel {
+    padding: 20px;
+    border-radius: 14px;
+  }
+
+  .panelIntro {
+    margin-bottom: 18px;
+  }
+
+  .optional {
+    display: none;
+  }
+
+  .pasteArea {
+    min-height: 300px;
+    padding: 18px 16px;
+  }
+
+  .submitRow {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
 }

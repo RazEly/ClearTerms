@@ -3,10 +3,7 @@ import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 
 import classes from './AuthScaffold.module.css'
-import { Eyebrow } from './Eyebrow'
-
 interface Props {
-  eyebrow: string
   title: string
   switchPrompt: string
   switchLabel: string
@@ -17,7 +14,6 @@ interface Props {
 // Shared cover-sheet layout for the login and signup pages: letterhead title,
 // a double rule, the link to the other page, and the bordered form card.
 export function AuthScaffold({
-  eyebrow,
   title,
   switchPrompt,
   switchLabel,
@@ -34,8 +30,7 @@ export function AuthScaffold({
           {switchLabel}
         </Anchor>
       </Text>
-      <Paper withBorder p="xl" mt="xl" radius={2}>
-        <Eyebrow mb={18}>{eyebrow}</Eyebrow>
+      <Paper withBorder p="xl" mt="xl" radius={2} className={classes.card}>
         {children}
       </Paper>
     </Container>

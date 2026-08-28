@@ -51,7 +51,7 @@ function SlotOverlay({ state, error }: OverlayProps) {
           padding: 4,
         }}
       >
-        <Progress value={100} animated size="xs" w="100%" />
+        <Progress value={100} size="xs" w="100%" />
       </Box>
     )
   }

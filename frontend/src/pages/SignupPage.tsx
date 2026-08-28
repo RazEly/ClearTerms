@@ -44,7 +44,6 @@ export function SignupPage() {
 
   return (
     <AuthScaffold
-      eyebrow="New account"
       title="Create account"
       switchPrompt="Already registered?"
       switchLabel="Log in"

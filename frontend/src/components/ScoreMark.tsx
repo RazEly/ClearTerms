@@ -9,7 +9,7 @@ interface Props {
   index: number
 }
 
-// One clause row: § index, category label, then a stoplight light — green when
+// One clause row: an index, category label, then a stoplight light — green when
 // the clause is clear, yellow for standard terms, red for aggressive ones.
 export function ScoreMark({ entry, index }: Props) {
   const light = stoplightFor(entry.score)
@@ -17,7 +17,7 @@ export function ScoreMark({ entry, index }: Props) {
   return (
     <div className={classes.row}>
       <Group gap="sm" wrap="nowrap">
-        <span className={classes.index}>§ {index + 1}</span>
+        <span className={classes.index}>{String(index + 1).padStart(2, '0')}</span>
         <Text className={classes.label} size="sm">
           {labelFor(entry.category)}
         </Text>

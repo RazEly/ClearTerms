@@ -28,21 +28,6 @@ export function BackendNotReady({ feature, compact }: Props) {
         backgroundColor: 'var(--mantine-color-white)',
       }}
     >
-      <Text
-        aria-hidden
-        style={{
-          position: 'absolute',
-          right: 24,
-          top: -40,
-          fontFamily: 'Spectral, Georgia, serif',
-          fontSize: 160,
-          lineHeight: 1,
-          color: 'var(--mantine-color-ink-1)',
-          userSelect: 'none',
-        }}
-      >
-        §
-      </Text>
       <Stack gap="xs" style={{ position: 'relative' }}>
         <Title order={2}>This section is still being drafted</Title>
         <Text c="ink.7" maw={480}>

@@ -24,6 +24,8 @@ import { BackendNotReady } from '../components/BackendNotReady'
 import { PageHeader } from '../components/PageHeader'
 import { Pager } from '../components/Pager'
 import { VerdictStamp } from '../components/VerdictStamp'
+import { formatAnalysisSource } from '../lib/analysisSource'
+import { formatDateTime } from '../lib/dateTime'
 import { useKeysetPages } from '../lib/useKeysetPages'
 
 const PAGE_SIZE = 15
@@ -72,7 +74,6 @@ export function HistoryPage() {
   return (
     <Container size="md">
       <PageHeader
-        eyebrow="§2 · History"
         title="History"
         description="Every terms-of-service document you've had reviewed."
       />
@@ -93,10 +94,10 @@ export function HistoryPage() {
                     Analyzing…
                   </Text>
                   <Text size="sm" fw={500} truncate>
-                    {vars?.url ?? 'Pasted text'}
+                    {formatAnalysisSource(vars?.url)}
                   </Text>
                 </Group>
-                <Progress value={100} animated w={120} color="redline" />
+                <Progress value={100} w={120} color="redline" />
               </Group>
             </Paper>
           ))}
@@ -111,17 +112,14 @@ export function HistoryPage() {
             >
               <Group wrap="nowrap" justify="space-between">
                 <Group wrap="nowrap" gap="md" style={{ minWidth: 0 }}>
-                  <Text size="xs" c="ink.6" ff="monospace">
-                    No. {String(entry.document_id).padStart(6, '0')}
-                  </Text>
                   <Text size="sm" fw={500} truncate>
-                    {entry.url ?? 'Pasted text'}
+                    {formatAnalysisSource(entry.url)}
                   </Text>
                 </Group>
                 <Group wrap="nowrap" gap="md">
                   <VerdictStamp verdict={entry.verdict} size="sm" />
                   <Text size="xs" c="ink.6" visibleFrom="xs">
-                    {new Date(entry.created_at).toLocaleString()}
+                    {formatDateTime(entry.created_at)}
                   </Text>
                 </Group>
               </Group>

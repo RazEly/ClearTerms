@@ -5,6 +5,7 @@ import { Link } from 'react-router-dom'
 import { getPreferences } from '../api/preferences'
 import type { AnalysisDetail } from '../api/types'
 import { CATEGORY_ORDER, enabledCategories } from '../lib/categories'
+import { formatDateTime } from '../lib/dateTime'
 import { ScoreMark } from './ScoreMark'
 import { VerdictStamp } from './VerdictStamp'
 
@@ -52,8 +53,7 @@ export function AnalysisReport({ detail, verdict }: Props) {
             {detail.url ?? 'Pasted text'}
           </Text>
           <Text size="xs" c="ink.6" ff="monospace">
-            No. {String(detail.id).padStart(6, '0')} ·{' '}
-            {new Date(detail.created_at).toLocaleString()} · model{' '}
+            {formatDateTime(detail.created_at)} · model{' '}
             {detail.model_version}
           </Text>
         </Stack>

@@ -1,3 +1,11 @@
 .rule {
-  border-top: 3px double var(--mantine-color-ink-9);
+  width: 76px;
+  border-top: 3px solid var(--mantine-color-ink-9);
+  border-bottom: 1px solid var(--mantine-color-redline-6);
+  padding-top: 4px;
+}
+
+.card {
+  border-top: 4px solid var(--mantine-color-ink-9);
+  box-shadow: 0 18px 42px rgba(23, 37, 54, 0.08);
 }

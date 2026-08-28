@@ -1,10 +1,9 @@
 import {
   AppShell,
-  Badge,
   Burger,
   Button,
+  Drawer,
   Group,
-  NavLink,
   Stack,
   Text,
 } from '@mantine/core'
@@ -22,66 +21,86 @@ import { useAuth } from './auth/useAuth'
 import { NotificationBell } from './components/NotificationBell'
 import { useNotificationToasts } from './lib/useNotificationToasts'
 
-// The app is literally a numbered set of sections — the § markers are
-// structure, not decoration.
 const NAV_ITEMS = [
-  { to: '/analyze', label: 'Analysis', section: '§1' },
-  { to: '/history', label: 'History', section: '§2' },
-  { to: '/forum', label: 'Forum', section: '§3' },
-  { to: '/messages', label: 'Messages', section: '§4' },
-  { to: '/me', label: 'Personal Area', section: '§5' },
+  { to: '/analyze', label: 'Analyze' },
+  { to: '/history', label: 'History' },
+  { to: '/forum', label: 'Forum' },
+  { to: '/messages', label: 'Messages' },
+  { to: '/me', label: 'Account' },
 ]
 
 function isActive(pathname: string, to: string): boolean {
-  // Analysis detail pages are reached from History; keep History lit there.
   if (to === '/history') {
     return pathname.startsWith('/history') || pathname.startsWith('/analyses')
   }
-  return pathname.startsWith(to)
+  return pathname === to || pathname.startsWith(`${to}/`)
+}
+
+function NavItems({
+  pathname,
+  unreadCount,
+  mobile = false,
+  onNavigate,
+}: {
+  pathname: string
+  unreadCount: number
+  mobile?: boolean
+  onNavigate?: () => void
+}) {
+  return (
+    <>
+      {NAV_ITEMS.map((item) => {
+        const active = isActive(pathname, item.to)
+        const className = mobile
+          ? `${classes.mobileNavLink} ${active ? classes.mobileNavLinkActive : ''}`
+          : `${classes.navLink} ${active ? classes.navLinkActive : ''}`
+        return (
+          <Link key={item.to} to={item.to} className={className} onClick={onNavigate}>
+            <span>{item.label}</span>
+            {item.to === '/messages' && unreadCount > 0 && (
+              <span className={classes.unread}>{unreadCount}</span>
+            )}
+          </Link>
+        )
+      })}
+    </>
+  )
 }
 
 export function AppLayout() {
   const { email, logout } = useAuth()
   const navigate = useNavigate()
   const { pathname } = useLocation()
-  const [asideOpened, { toggle: toggleAside, close: closeAside }] =
-    useDisclosure(false)
-  // The same short interval as the inbox/thread means a message is visible
-  // from any section without a manual page refresh.
+  const [opened, { toggle, close }] = useDisclosure(false)
   const { data: unread } = useQuery({
     queryKey: unreadKey,
     queryFn: getUnreadTotal,
     refetchInterval: MESSAGE_POLL_INTERVAL,
   })
   const unreadCount = unread?.unread_count ?? 0
-  // Polls the notification feed and toasts new events. Called for that side
-  // effect only — NotificationBell reads the same query for its badge and list.
   useNotificationToasts()
 
   return (
-    <AppShell
-      header={{ height: 60 }}
-      aside={{
-        width: 232,
-        breakpoint: 'sm',
-        collapsed: { mobile: !asideOpened },
-      }}
-      padding="lg"
-    >
+    <AppShell header={{ height: 76 }} padding={0}>
       <AppShell.Header className={classes.header}>
-        <Group h="100%" px="lg" justify="space-between">
-          <Group gap="sm" align="baseline">
-            <Link to="/analyze" className={classes.brand}>
+        <div className={classes.headerInner}>
+          <Link to="/analyze" className={classes.brand}>
+            <span className={classes.brandMark}>CT</span>
+            <span className={classes.brandName}>
               ClearTerms
-            </Link>
-            <span className={classes.brandMark}>Terms Review</span>
-          </Group>
-          <Group gap="md">
+              <small>read before you agree</small>
+            </span>
+          </Link>
+          <nav className={classes.nav} aria-label="Main navigation">
+            <NavItems pathname={pathname} unreadCount={unreadCount} />
+          </nav>
+          <Group gap="xs" className={classes.actions}>
             <NotificationBell />
-            <Text className={classes.email} visibleFrom="xs">
+            <Text className={classes.email} visibleFrom="sm">
               {email}
             </Text>
             <Button
+              className={classes.logout}
               variant="subtle"
               color="ink"
               size="xs"
@@ -93,52 +112,29 @@ export function AppLayout() {
               Log out
             </Button>
             <Burger
-              opened={asideOpened}
-              onClick={toggleAside}
-              hiddenFrom="sm"
+              opened={opened}
+              onClick={toggle}
+              hiddenFrom="lg"
               size="sm"
-              aria-label="Toggle navigation"
+              aria-label="Open navigation"
             />
           </Group>
-        </Group>
-      </AppShell.Header>
-      <AppShell.Aside className={classes.aside}>
-        <Stack h="100%" gap={0} pt="md">
-          <div className={classes.asideEyebrow}>Sections</div>
-          {NAV_ITEMS.map((item) => (
-            <NavLink
-              key={item.to}
-              component={Link}
-              to={item.to}
-              label={<span className={classes.navLabel}>{item.label}</span>}
-              leftSection={
-                <span className={classes.section}>{item.section}</span>
-              }
-              rightSection={
-                item.to === '/messages' && unreadCount > 0 ? (
-                  <Badge size="sm" circle>
-                    {unreadCount}
-                  </Badge>
-                ) : undefined
-              }
-              active={isActive(pathname, item.to)}
-              className={classes.navLink}
-              onClick={closeAside}
-            />
-          ))}
-          <div className={classes.asideFoot}>
-            Clear Terms
-            <br />
-            Plain-language review
-            <br />
-            Rev. 2026.08
-          </div>
-        </Stack>
-      </AppShell.Aside>
-      <AppShell.Main>
-        <div className={classes.main}>
-          <Outlet />
         </div>
+      </AppShell.Header>
+      <Drawer opened={opened} onClose={close} title="Navigate" size="xs" padding="lg">
+        <Stack gap={0}>
+          <NavItems
+            pathname={pathname}
+            unreadCount={unreadCount}
+            mobile
+            onNavigate={close}
+          />
+        </Stack>
+      </Drawer>
+      <AppShell.Main>
+        <main className={classes.main}>
+          <Outlet />
+        </main>
       </AppShell.Main>
     </AppShell>
   )

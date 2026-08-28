@@ -16,6 +16,7 @@ import { Link } from 'react-router-dom'
 import { listPosts } from '../api/forum'
 import { PageHeader } from '../components/PageHeader'
 import { Pager } from '../components/Pager'
+import { formatDateTime } from '../lib/dateTime'
 import { useKeysetPages } from '../lib/useKeysetPages'
 
 const PAGE_SIZE = 15
@@ -52,7 +53,6 @@ export function PostListPage() {
   return (
     <Container size="md">
       <PageHeader
-        eyebrow="§3 · Forum"
         title="Forum"
         description="Compare clauses and share what you've turned up in the fine print."
         action={
@@ -94,7 +94,7 @@ export function PostListPage() {
                   </Badge>
                 )}
                 <Text size="xs" c="dimmed">
-                  · {new Date(post.created_at).toLocaleString()}
+                  · {formatDateTime(post.created_at)}
                 </Text>
                 <Text size="xs" c="dimmed">
                   · ♥ {post.like_count} · ✕ {post.dislike_count}

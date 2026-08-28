@@ -36,8 +36,8 @@ import { AttachmentGrid } from '../components/AttachmentGrid'
 import { CharCount } from '../components/CharCount'
 import { CommentItem } from '../components/CommentItem'
 import { MediaDropzone } from '../components/MediaDropzone'
+import { formatDateTime } from '../lib/dateTime'
 import { VoteButtons } from '../components/VoteButtons'
-import { VotersModal } from '../components/VotersModal'
 import { MAX_COMMENT_BODY_CHARS } from '../lib/limits'
 
 const showError = (err: Error) =>
@@ -67,7 +67,6 @@ export function PostDetailPage() {
   const [extraComments, setExtraComments] = useState<CommentOut[]>([])
   const [commentsCursor, setCommentsCursor] = useState<string | null>(null)
   const [loadingComments, setLoadingComments] = useState(false)
-  const [votersOpen, setVotersOpen] = useState(false)
 
   useEffect(() => {
     if (post) {
@@ -181,7 +180,7 @@ export function PostDetailPage() {
               Anonymous
             </Badge>
           )}{' '}
-          · {new Date(post.created_at).toLocaleString()}
+          · {formatDateTime(post.created_at)}
         </Text>
         <Text
           mt="md"
@@ -189,7 +188,7 @@ export function PostDetailPage() {
             whiteSpace: 'pre-wrap',
             borderLeft: '2px solid var(--mantine-color-redline-6)',
             paddingLeft: 20,
-            fontFamily: 'Spectral, Georgia, serif',
+            fontFamily: '"Source Serif 4", Georgia, serif',
             fontSize: '1.05rem',
             lineHeight: 1.65,
           }}
@@ -208,13 +207,6 @@ export function PostDetailPage() {
               queryClient.invalidateQueries({ queryKey: ['posts'] })
               return result
             }}
-            onShowVoters={isOwnPost ? () => setVotersOpen(true) : undefined}
-          />
-          <VotersModal
-            kind="post"
-            targetId={postId}
-            opened={votersOpen}
-            onClose={() => setVotersOpen(false)}
           />
           {isOwnPost && (
             <Button color="red" variant="light" size="xs" onClick={openConfirm}>

@@ -20,6 +20,7 @@ import {
   notificationsKey,
 } from '../api/notifications'
 import type { NotificationOut } from '../api/types'
+import { formatDateTime } from '../lib/dateTime'
 import { notificationLink, notificationText } from '../lib/notificationText'
 
 /** Unread events, plus the history behind them.
@@ -141,7 +142,7 @@ export function NotificationBell() {
                         {notificationText(n)}
                       </Text>
                       <Text c="dimmed" size="xs">
-                        {new Date(n.created_at).toLocaleString()}
+                        {formatDateTime(n.created_at)}
                       </Text>
                     </div>
                   </Group>

@@ -49,7 +49,7 @@
   padding: 2px 8px;
   background-color: var(--mantine-color-highlight-1);
   border-left: 3px solid var(--mantine-color-highlight-5);
-  font-family: Spectral, Georgia, serif;
+  font-family: "Source Serif 4", Georgia, serif;
   font-style: italic;
   font-size: 0.85rem;
   color: var(--mantine-color-ink-8);

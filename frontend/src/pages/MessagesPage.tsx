@@ -3,8 +3,6 @@ import {
   Badge,
   Button,
   Center,
-  Container,
-  Grid,
   Group,
   Loader,
   Paper,
@@ -38,6 +36,7 @@ import { ApiError } from '../api/client'
 import type { MessageOut } from '../api/types'
 import { useAuth } from '../auth/useAuth'
 import { AttachmentGrid } from '../components/AttachmentGrid'
+import { formatDateTime, formatTime } from '../lib/dateTime'
 import { CharCount } from '../components/CharCount'
 import { MediaDropzone } from '../components/MediaDropzone'
 import { PageHeader } from '../components/PageHeader'
@@ -97,20 +96,13 @@ function ConversationList({
             key={conversation.id}
             withBorder
             p="sm"
+            className={`${classes.conversation} ${
+              conversation.id === selectedId ? classes.conversationActive : ''
+            }`}
             onClick={() => onSelect(conversation.id)}
-            // Selection reads as a redline margin mark, not a fill — the theme
-            // pins Paper's background, and a tint would fight the paper stock.
-            style={{
-              cursor: 'pointer',
-              borderLeft: `3px solid ${
-                conversation.id === selectedId
-                  ? 'var(--mantine-color-redline-6)'
-                  : 'transparent'
-              }`,
-            }}
           >
-            <Group justify="space-between" wrap="nowrap" gap="xs">
-              <Text size="sm" fw={600} lineClamp={1}>
+            <Group justify="space-between" wrap="nowrap" gap="xs" align="flex-start">
+              <Text size="sm" fw={600} className={classes.conversationEmail}>
                 {conversation.other_email}
               </Text>
               {conversation.unread_count > 0 && (
@@ -123,7 +115,7 @@ function ConversationList({
               {conversation.last_message?.body ?? 'No messages yet'}
             </Text>
             <Text size="xs" c="dimmed" mt={2}>
-              {new Date(conversation.last_message_at).toLocaleString()}
+              {formatDateTime(conversation.last_message_at)}
             </Text>
           </Paper>
         ))}
@@ -278,7 +270,12 @@ function Thread({ conversationId }: { conversationId: number }) {
 
   return (
     <Stack h="100%" gap="sm" className={classes.thread}>
-      <Text fw={600}>{data.other_email}</Text>
+      <div className={classes.threadHeader}>
+        <span className={classes.threadLabel}>Conversation with</span>
+        <Text fw={600} className={classes.recipient}>
+          {data.other_email}
+        </Text>
+      </div>
       {olderCursor && (
         <Button
           variant="subtle"
@@ -311,29 +308,16 @@ function Thread({ conversationId }: { conversationId: number }) {
             <Paper
               key={message.id}
               p="sm"
-              maw="80%"
-              ml={mine ? 'auto' : undefined}
-              // Hairline rule rather than a filled bubble, matching CommentItem
-              // and the rest of the document surfaces. The rule sits on the edge
-              // the message is aligned to, and inks redline when it is yours.
-              style={{
-                borderRadius: 0,
-                [mine ? 'borderRight' : 'borderLeft']: `2px solid var(--mantine-color-${
-                  mine ? 'redline-3' : 'ink-2'
-                })`,
-              }}
+              className={`${classes.message} ${mine ? classes.messageMine : ''}`}
             >
-              <Group justify="space-between" gap="sm" wrap="nowrap" align="baseline">
-                <Text size="sm" fw={600}>
+              <div className={classes.messageMeta}>
+                <Text size="sm" fw={600} className={classes.messageAuthor}>
                   {mine ? 'You' : message.sender_email}
                 </Text>
-                <Text size="xs" c="dimmed" style={{ whiteSpace: 'nowrap' }}>
-                  {new Date(message.created_at).toLocaleString([], {
-                    dateStyle: 'medium',
-                    timeStyle: 'short',
-                  })}
+                <Text size="xs" c="dimmed" className={classes.messageTime}>
+                  {formatDateTime(message.created_at)}
                 </Text>
-              </Group>
+              </div>
               {message.body && (
                 <Text size="sm" mt={6} style={{ whiteSpace: 'pre-wrap' }}>
                   {message.body}
@@ -356,10 +340,7 @@ function Thread({ conversationId }: { conversationId: number }) {
                   }}
                 >
                   {message.read_at
-                    ? `Read ${new Date(message.read_at).toLocaleTimeString([], {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}`
+                    ? `Read ${formatTime(message.read_at)}`
                     : 'Sent'}
                 </Text>
               )}
@@ -367,7 +348,7 @@ function Thread({ conversationId }: { conversationId: number }) {
           )
         })}
       </Stack>
-      <div>
+      <div className={classes.composer}>
         <Textarea
           placeholder="Write a message"
           autosize
@@ -428,7 +409,7 @@ function NewConversation({ onOpened }: { onOpened: (id: number) => void }) {
   })
 
   return (
-    <Group gap="xs" align="flex-end" wrap="nowrap">
+    <div className={classes.newConversation}>
       <TextInput
         style={{ flex: 1 }}
         size="xs"
@@ -446,14 +427,14 @@ function NewConversation({ onOpened }: { onOpened: (id: number) => void }) {
         }}
       />
       <Button
-        size="xs"
+        size="sm"
         disabled={!recipient.trim()}
         loading={start.isPending}
         onClick={() => start.mutate()}
       >
         Start
       </Button>
-    </Group>
+    </div>
   )
 }
 
@@ -473,29 +454,27 @@ export function MessagesPage() {
   const open = (id: number) => navigate(`/messages/${id}`)
 
   return (
-    <Container size="md" className={classes.page}>
+    <div className={classes.page}>
       <PageHeader
-        eyebrow="§4 · Messages"
         title="Messages"
         description="Direct messages between members."
       />
-      <Grid className={classes.grid}>
-        <Grid.Col span={{ base: 12, sm: 4 }} className={classes.column}>
-          <Paper withBorder p="md" h="100%" className={classes.panel}>
-            <Text size="xs" c="dimmed" tt="uppercase" mb="xs">
+      <div className={classes.layout}>
+        <aside className={classes.inboxPanel}>
+          <Paper withBorder p="md" className={classes.panel}>
+            <Text className={classes.inboxLabel}>
               Conversations
             </Text>
             <NewConversation onOpened={open} />
-            <Stack gap="xs" mt="sm">
+            <div className={classes.conversationList}>
               <ConversationList selectedId={selectedId} onSelect={open} />
-            </Stack>
+            </div>
           </Paper>
-        </Grid.Col>
-        <Grid.Col span={{ base: 12, sm: 8 }} className={classes.column}>
+        </aside>
+        <section className={classes.threadColumn}>
           <Paper
             withBorder
             p="md"
-            mih={280}
             className={`${classes.panel} ${classes.threadPanel}`}
           >
             {selectedId === null ? (
@@ -509,8 +488,8 @@ export function MessagesPage() {
               <Thread key={selectedId} conversationId={selectedId} />
             )}
           </Paper>
-        </Grid.Col>
-      </Grid>
-    </Container>
+        </section>
+      </div>
+    </div>
   )
 }

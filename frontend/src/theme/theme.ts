@@ -1,11 +1,13 @@
 import {
   Button,
+  Card,
   createTheme,
   Input,
   InputWrapper,
   Paper,
   PasswordInput,
   Slider,
+  Textarea,
   TextInput,
   type MantineColorsTuple,
 } from '@mantine/core'
@@ -20,11 +22,11 @@ const redline: MantineColorsTuple = [
   '#EBBABB',
   '#E09495',
   '#D66F72',
-  '#CE5257',
-  '#C6373C', // anchor
-  '#A82D32',
-  '#8B2428',
-  '#6E1B1F',
+  '#C75F5A',
+  '#AF4744', // anchor
+  '#923B39',
+  '#783131',
+  '#5E2728',
 ]
 
 const ink: MantineColorsTuple = [
@@ -34,10 +36,10 @@ const ink: MantineColorsTuple = [
   '#AFB8C6',
   '#96A2B4',
   '#8492A6',
-  '#6B7A8F',
-  '#4E5A6B',
-  '#333D4D',
-  '#1C2433', // anchor
+  '#647486',
+  '#4A596A',
+  '#303E4D',
+  '#172536', // anchor
 ]
 
 const ok: MantineColorsTuple = [
@@ -46,11 +48,11 @@ const ok: MantineColorsTuple = [
   '#ADD8C3',
   '#81C4A4',
   '#5DB48A',
-  '#45A279',
-  '#2F7D5A', // anchor
-  '#276A4C',
-  '#1F573E',
-  '#174431',
+  '#3E9874',
+  '#28765A', // anchor
+  '#21644C',
+  '#1B523F',
+  '#153F31',
 ]
 
 const highlight: MantineColorsTuple = [
@@ -59,37 +61,37 @@ const highlight: MantineColorsTuple = [
   '#F9EAA4',
   '#F7E077',
   '#F6DA57',
-  '#F5D547', // anchor
-  '#DDBC33',
-  '#C4A527',
-  '#AB8F1D',
-  '#927914',
+  '#E8CF57', // anchor
+  '#CDB244',
+  '#AF9536',
+  '#8F792D',
+  '#6F5F24',
 ]
 
-// A single-line field styled as a form blank: no box, just a ruled underline
-// that inks red on focus. Reserved for TextInput/PasswordInput — the multiline
-// paste/comment areas keep a boxed surface.
-const ruledField = {
+// Quiet, filled fields keep the focus on the agreement rather than the form
+// chrome. The analysis paste surface has its own more editorial treatment.
+const field = {
   input: {
-    backgroundColor: 'transparent',
-    border: 'none',
-    borderBottom: '1.5px solid var(--mantine-color-ink-2)',
-    borderRadius: 0,
-    paddingLeft: 2,
-    paddingRight: 2,
+    backgroundColor: '#F7F9FC',
+    border: '1px solid #D8E1EC',
+    borderRadius: 10,
+    paddingLeft: 12,
+    paddingRight: 12,
   },
 }
 
 export const theme = createTheme({
-  white: '#FAFAF7',
-  black: '#1C2433',
+  white: '#FCFCF9',
+  black: '#172536',
   colors: { redline, ink, ok, highlight },
-  primaryColor: 'redline',
-  primaryShade: 6,
-  fontFamily: '"Public Sans", system-ui, sans-serif',
+  // Actions use the dependable blue-black of a case file. Red is reserved for
+  // clauses that need attention, rather than competing with every button.
+  primaryColor: 'ink',
+  primaryShade: 9,
+  fontFamily: '"Source Sans 3", system-ui, sans-serif',
   fontFamilyMonospace: 'ui-monospace, "SF Mono", Menlo, Consolas, monospace',
   headings: {
-    fontFamily: 'Spectral, Georgia, serif',
+    fontFamily: '"Source Serif 4", Georgia, serif',
     fontWeight: '600',
     sizes: {
       h1: { fontSize: '2.4rem', lineHeight: '1.1', fontWeight: '600' },
@@ -98,13 +100,13 @@ export const theme = createTheme({
       h4: { fontSize: '1.1rem', lineHeight: '1.25', fontWeight: '600' },
     },
   },
-  defaultRadius: 2,
+  defaultRadius: 'md',
   other: {
-    paper: '#FAFAF7',
-    ink: '#1C2433',
-    redline: '#C6373C',
-    highlight: '#F5D547',
-    ok: '#2F7D5A',
+    paper: '#FCFCF9',
+    ink: '#172536',
+    redline: '#AF4744',
+    highlight: '#E8CF57',
+    ok: '#28765A',
     // Hairline rule tint used across document surfaces.
     rule: 'var(--mantine-color-ink-2)',
   },
@@ -115,15 +117,31 @@ export const theme = createTheme({
         root: {
           borderColor: 'var(--mantine-color-ink-2)',
           backgroundColor: 'var(--mantine-color-white)',
+          borderRadius: 14,
+          boxShadow: '0 10px 24px rgba(23, 37, 54, 0.035)',
+        },
+      },
+    }),
+    Card: Card.extend({
+      styles: {
+        root: {
+          borderColor: 'var(--mantine-color-ink-2)',
+          backgroundColor: 'var(--mantine-color-white)',
+          borderRadius: 14,
+          boxShadow: '0 10px 24px rgba(23, 37, 54, 0.035)',
         },
       },
     }),
     Button: Button.extend({
-      defaultProps: { radius: 2 },
-      styles: { label: { fontWeight: 600, letterSpacing: '0.02em' } },
+      defaultProps: { radius: 'md' },
+      styles: {
+        root: { minHeight: 38, paddingInline: 16 },
+        label: { fontWeight: 600, letterSpacing: '0.015em' },
+      },
     }),
-    TextInput: TextInput.extend({ styles: ruledField }),
-    PasswordInput: PasswordInput.extend({ styles: ruledField }),
+    TextInput: TextInput.extend({ styles: field }),
+    PasswordInput: PasswordInput.extend({ styles: field }),
+    Textarea: Textarea.extend({ styles: field }),
     Input: Input.extend({
       styles: {
         input: { '::placeholder': { color: 'var(--mantine-color-ink-4)' } },

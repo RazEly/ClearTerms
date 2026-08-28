@@ -41,7 +41,6 @@ export function LoginPage() {
 
   return (
     <AuthScaffold
-      eyebrow="Sign in"
       title="ClearTerms"
       switchPrompt="Don't have an account?"
       switchLabel="Sign up"

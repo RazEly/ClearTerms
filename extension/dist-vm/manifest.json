@@ -1,0 +1,41 @@
+{
+  "manifest_version": 3,
+  "name": "ClearTerms",
+  "version": "0.1.0",
+  "description": "Detect Terms of Service pages and analyze them with ClearTerms.",
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "permissions": [
+    "storage",
+    "scripting",
+    "activeTab"
+  ],
+  "host_permissions": [
+    "http://20.120.20.113/*"
+  ],
+  "content_scripts": [
+    {
+      "matches": [
+        "http://20.120.20.113/*"
+      ],
+      "js": [
+        "content-token.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

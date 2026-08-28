@@ -17,7 +17,8 @@ The stack comprises:
 
 - **Frontend:** React, TypeScript, Vite, and Mantine.
 - **Backend:** FastAPI, SQLAlchemy, Alembic, and PostgreSQL.
-- **AI analysis:** PydanticAI with Ollama (`qwen2.5:0.5b` by default).
+- **AI analysis:** OpenRouter when configured, with local Ollama as automatic
+  failover (Ollama is the local-only default).
 - **Supporting services:** MinIO for attachments and PostgreSQL for data.
 - **Extension:** a Chrome Manifest V3 extension built with TypeScript and
   esbuild.
@@ -58,10 +59,17 @@ model.
   throwaway PostgreSQL container. `uv` is required for backend tests; Node.js
   22+ and npm are required for frontend and extension checks.
 
-The normal local Compose configuration works without a `.env` file because it
-has local-only defaults. For a private installation, `./setup.sh` generates a
-gitignored `.env` with unique secrets. Do not expose the committed defaults on
-a public network.
+A fresh local clone can start with Docker Compose alone. Its credentials and
+ports are intentional local-only defaults: all published services bind to
+`127.0.0.1`, so no HTTP service is exposed on the machine's network address.
+
+```bash
+docker compose up --detach --build
+```
+
+For a VM/CD deployment, use `scripts/deploy-vm.sh` instead. It generates
+unique ignored `.env` credentials before PostgreSQL and MinIO create persistent
+volumes. Do not take a local default data volume and expose it publicly.
 
 ### Linux
 
@@ -77,7 +85,7 @@ a public network.
 3. Start with either approach:
 
    ```bash
-   # Recommended: all services in containers
+   # Start all services (loopback-only local defaults)
    docker compose up --detach --build
 
    # Or: one-time dependency/secrets setup, build, start, and seed demo data
@@ -123,13 +131,11 @@ available on macOS.
    docker compose up --detach --build
    ```
 
-   Alternatively, in PowerShell, run `docker compose up --detach --build` from
-   the cloned repository.
+   In PowerShell, run `docker compose up --detach --build` from the cloned
+   repository.
 
-`run.sh`, `setup.sh`, and the scripts under `scripts/` require Bash. Use them
-from WSL or Git Bash, rather than Command Prompt or PowerShell. Docker Compose
-is the supported Windows development path.
-
+`run.sh`, `setup.sh`, and the shell scripts under `scripts/` require Bash. Use
+them from WSL or Git Bash, rather than Command Prompt or PowerShell.
 ### Manage the Docker stack
 
 ```bash
@@ -179,21 +185,24 @@ For private VM use, including SSH tunnels and GPU deployment, see
 
 ## How to run the tests
 
-Backend tests use a real temporary PostgreSQL container. Most tests run without
-Ollama; tests marked `needs_ollama` are skipped when the configured model is not
-reachable. Starting the Compose stack first gives those tests an available
-`qwen2.5:0.5b` model.
+`uv run pytest` runs every backend test tier: unit, integration, security,
+stress, real-model system checks, and the Docker Compose E2E test. It never
+silently skips a tier. Docker is required: tests use a temporary PostgreSQL
+container, and pytest starts the project's pinned Ollama Compose service when a
+suitable host Ollama is not already running. The E2E test starts a separate,
+fully isolated Compose stack with dynamic loopback ports and exercises the
+frontend proxy, authentication, analysis queue, Ollama, and PostgreSQL.
 
 ```bash
-# Backend: unit, integration, security, and lightweight system tests
+# Backend: the complete suite (about two minutes on this machine)
 cd backend
 uv sync
 uv run pytest
 
-# Optional real-model system checks
+# Run only the real-model system tier
 uv run pytest -m slow -v
 
-# Optional concurrent-load checks
+# Run only the concurrent-load tier
 uv run pytest -m stress -v
 ```
 
@@ -243,7 +252,7 @@ ClearTerms/
 │   ├── integration/                 API, persistence, and service integration tests
 │   ├── security/                    Authentication, authorization, and hostile-input tests
 │   ├── system/                      Cross-component and real-agent checks
-│   ├── stress/                      Opt-in concurrency and load tests
+│   ├── stress/                      Concurrency and load tests
 ```
 
 ## Folder responsibilities

@@ -1,10 +1,12 @@
-// Single source of truth for the JS side. NOTE: the origins here are duplicated
-// in public/manifest.json (host_permissions + content_scripts matches) because
-// the manifest can't read JS constants — keep the two in sync, and add prod
-// origins to BOTH when deploying.
+// `build.mjs` injects this value and writes matching manifest permissions. The
+// default preserves the fully local development experience; a public VM build
+// supplies CLEARTERMS_WEB_ORIGIN=http://<vm-ip>.
+declare const __CLEARTERMS_WEB_ORIGIN__: string
 
-export const BACKEND_ORIGIN = 'http://localhost:8000'
-export const WEB_ORIGIN = 'http://localhost:5173'
+export const WEB_ORIGIN = __CLEARTERMS_WEB_ORIGIN__
+// The frontend proxy is the extension's only backend entry point. This keeps
+// the FastAPI port private in both local and public deployments.
+export const BACKEND_ORIGIN = `${WEB_ORIGIN}/api`
 
 export const LOGIN_PATH = '/login'
 export const ANALYZE_PATH = '/analyze'

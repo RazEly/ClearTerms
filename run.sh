@@ -41,9 +41,10 @@ mode="${1:-dev}"
 
 case "$mode" in
 docker)
-    # No secret gate here: docker-compose.yml carries defaults for every value,
-    # so the stack starts without a .env. setup.sh still generates real ones,
-    # and dev mode below writes its own.
+    # Materialize the optional local .env before Compose. VM deployments replace
+    # its local defaults with unique values in deploy-vm.sh; this local path
+    # deliberately keeps the same loopback-only defaults as plain Compose.
+    ensure_compose_secrets
 
     # Free ports first: dev mode leaves db/minio containers running detached, and
     # they bind the same ports the full graph wants (5432, 9000/9001). Tear them

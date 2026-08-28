@@ -37,15 +37,20 @@ rebuild.
 
 ## Config / origins
 
-Dev origins live in two places that **must stay in sync** (the manifest can't
-read JS constants):
+The build takes one optional origin and writes it into both the bundled code and
+the generated manifest permissions. The API is reached through the web app's
+`/api` proxy, so port 8000 is never needed by the extension.
 
-- `src/config.ts` — `BACKEND_ORIGIN`, `WEB_ORIGIN`, etc.
-- `public/manifest.json` — `host_permissions` + `content_scripts[].matches`.
+```bash
+# Local default: http://localhost:5173
+npm run build
 
-Defaults: backend `http://localhost:8000`, web app `http://localhost:5173`. Add
-production origins to **both** when deploying.
+# Public HTTP VM
+CLEARTERMS_WEB_ORIGIN=http://203.0.113.10 npm run build
+```
 
-For the private VM workflow, keep these localhost defaults and use the SSH
-tunnels in [the VM deployment guide](../docs/vm-deployment.md). This is the
-supported way to run the unpacked extension against a private VM.
+`CLEARTERMS_WEB_ORIGIN` must be an origin-only HTTP URL (no path, query, or
+credentials). Reload `extension/dist` after every rebuild.
+
+For private VM use, keep the localhost default and use the SSH tunnel workflow
+in [the VM deployment guide](../docs/vm-deployment.md).

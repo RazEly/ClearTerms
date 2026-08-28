@@ -49,10 +49,9 @@ class Settings(BaseSettings):
     jwt_algorithm: str = "HS256"
     jwt_expire_minutes: int = 60 * 24
 
-    # LLM backend, auto-selected: if openrouter_api_key is set we call
-    # OpenRouter's OpenAI-compatible API (agent_model names any OpenRouter slug,
-    # e.g. inclusionai/ling-3.0-flash); otherwise we run against a local Ollama
-    # daemon (ollama_base_url). No explicit switch — presence of the key decides.
+    # LLM backend: a configured OpenRouter key makes OpenRouter the primary
+    # provider. Any primary-provider failure retries the *whole* document on
+    # local Ollama; without a key, Ollama is the primary provider itself.
     ollama_base_url: str = "http://localhost:11434"
     openrouter_api_key: SecretStr = SecretStr("")
     agent_model: str = "qwen2.5:0.5b"
@@ -60,6 +59,11 @@ class Settings(BaseSettings):
     # agent_model: overriding the model without bumping this writes scores from
     # one model into cache entries another model's scores are served from.
     model_version: str = "qwen2.5-0.5b-v1"
+    # The local model is deliberately configured separately from the primary
+    # OpenRouter model. Its version keeps fallback results out of the primary
+    # cache namespace, so the next request still retries OpenRouter first.
+    ollama_fallback_model: str = "qwen2.5:0.5b"
+    ollama_fallback_model_version: str = "qwen2.5-0.5b-v1-fallback"
 
     max_analyze_bytes: int = 1_000_000
     chunk_tokens: int = 3000

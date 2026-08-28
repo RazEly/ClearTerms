@@ -24,8 +24,7 @@ jobs:
     env:
       # The test tier hits a real agent against the configured model
       # (settings.agent_model, qwen2.5:0.5b — a tiny instruct model). Pin it here
-      # so the model we pull below matches app/core/config.py. The slow tier
-      # stays deselected in CI by pyproject's `addopts = -m 'not slow'`.
+      # so both the regular and slow tiers use the model pulled below.
       CLEARTERMS_AGENT_MODEL: qwen2.5:0.5b
     steps:
       - uses: actions/checkout@v4
@@ -71,7 +70,7 @@ jobs:
       - name: Pull model
         run: ollama pull "$CLEARTERMS_AGENT_MODEL"
 
-      - name: Pytest
+      - name: Pytest (full suite)
         run: uv run pytest
 
   frontend:
@@ -124,6 +123,13 @@ jobs:
       - name: Build unpacked extension
         run: npm run build
 
+      - name: Build public-IP extension
+        env:
+          CLEARTERMS_WEB_ORIGIN: http://203.0.113.10
+        run: |
+          npm run build
+          node -e 'const m = require("./dist/manifest.json"); if (m.host_permissions[0] !== "http://203.0.113.10/*" || m.content_scripts[0].matches[0] !== "http://203.0.113.10/*") process.exit(1)'
+
   images:
     name: Images (docker build)
     runs-on: ubuntu-latest
@@ -134,6 +140,17 @@ jobs:
         run: |
           docker compose config --quiet
           docker compose -f docker-compose.yml -f docker-compose.gpu.yml config --quiet
+
+      - name: Validate public VM Compose topology
+        env:
+          CLEARTERMS_JWT_SECRET: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+          POSTGRES_PASSWORD: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+          MINIO_ROOT_PASSWORD: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+          CLEARTERMS_FRONTEND_BIND_ADDRESS: 0.0.0.0
+          CLEARTERMS_FRONTEND_PORT: '80'
+          CLEARTERMS_MINIO_BIND_ADDRESS: 0.0.0.0
+          CLEARTERMS_S3_PUBLIC_ENDPOINT_URL: http://203.0.113.10:9000
+        run: docker compose config --quiet
 
       - name: Set up Buildx
         uses: docker/setup-buildx-action@v3

@@ -1,21 +1,30 @@
 x-backend-environment: &backend-environment
-  # Committed high-entropy defaults make a private/local stack runnable without
-  # setup. Export a value or add it to .env later to override it; never expose
-  # these known defaults on a public network.
+  # These fallbacks make a fresh local clone runnable with `docker compose up`.
+  # They are intentionally local-only: all host ports are loopback-bound by
+  # default. VM/CD deployment writes unique ignored .env values before
+  # persistent volumes are initialized.
   CLEARTERMS_ENVIRONMENT: prod
-  CLEARTERMS_JWT_SECRET: ${CLEARTERMS_JWT_SECRET:-affe3ee7d8dddea3d39d547d46afab7f42e84196f9ea63f5fa999b7280ba762a}
+  CLEARTERMS_JWT_SECRET: ${CLEARTERMS_JWT_SECRET:-dev-jwt-secret-12345678901234567890}
   # Reach the db service by name; container-to-container, so port 5432 not localhost.
-  # Password uses the same overridable default as the db service below.
-  CLEARTERMS_DATABASE_URL: postgresql+asyncpg://clearterms:${POSTGRES_PASSWORD:-e59ca8aa45f2e412dd383da4392dc77c9a9381184d21c15467d9000d8ee2c59b}@db:5432/clearterms
-  # Reach Ollama by service name now that it runs in the compose graph.
+  # Password uses the same local-only fallback as the db service below.
+  CLEARTERMS_DATABASE_URL: postgresql+asyncpg://clearterms:${POSTGRES_PASSWORD:-dev-password}@db:5432/clearterms
+  # A non-empty OpenRouter key makes it primary; Ollama remains the failover.
   CLEARTERMS_OLLAMA_BASE_URL: http://ollama:11434
+  CLEARTERMS_OPENROUTER_API_KEY: ${CLEARTERMS_OPENROUTER_API_KEY:-}
+  # Keep model and cache version coupled. CD persists both with its OpenRouter
+  # secret so an API model cannot reuse local-Ollama analysis cache entries.
+  CLEARTERMS_AGENT_MODEL: ${CLEARTERMS_AGENT_MODEL:-qwen2.5:0.5b}
+  CLEARTERMS_MODEL_VERSION: ${CLEARTERMS_MODEL_VERSION:-qwen2.5-0.5b-v1}
+  CLEARTERMS_OLLAMA_FALLBACK_MODEL: ${CLEARTERMS_OLLAMA_FALLBACK_MODEL:-qwen2.5:0.5b}
+  CLEARTERMS_OLLAMA_FALLBACK_MODEL_VERSION: ${CLEARTERMS_OLLAMA_FALLBACK_MODEL_VERSION:-qwen2.5-0.5b-v1-fallback}
   # MinIO — internal endpoint for backend put/get; public endpoint for presigned URLs.
-  # The browser reaches this through its local SSH tunnel.
+  # Keep the localhost default for local/private stacks. The CD deploy script
+  # overrides this for its explicit public-VM mode without persisting it in .env.
   CLEARTERMS_S3_ENDPOINT_URL: http://minio:9000
-  CLEARTERMS_S3_PUBLIC_ENDPOINT_URL: http://localhost:9000
+  CLEARTERMS_S3_PUBLIC_ENDPOINT_URL: ${CLEARTERMS_S3_PUBLIC_ENDPOINT_URL:-http://localhost:9000}
   # Use the MinIO root creds explicitly — don't fall through to config.py defaults.
   CLEARTERMS_S3_ACCESS_KEY: ${MINIO_ROOT_USER:-clearterms}
-  CLEARTERMS_S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-4101fa0c2fbcc934251052f7e280cc0b8655837e1e95825703d8307ed2dde5dd}
+  CLEARTERMS_S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-dev-password}
 
 # Both the migration job and API process use this one locally-built image. The
 # migration service deliberately has no build block: a full `compose up --build`
@@ -28,10 +37,10 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: clearterms
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-e59ca8aa45f2e412dd383da4392dc77c9a9381184d21c15467d9000d8ee2c59b}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dev-password}
       POSTGRES_DB: clearterms
     ports:
-      - "127.0.0.1:5432:5432"
+      - "${CLEARTERMS_DB_BIND_ADDRESS:-127.0.0.1}:${CLEARTERMS_DB_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -47,10 +56,10 @@ services:
     command: server /data --console-address ":9001"
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-clearterms}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-4101fa0c2fbcc934251052f7e280cc0b8655837e1e95825703d8307ed2dde5dd}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-dev-password}
     ports:
-      - "127.0.0.1:9000:9000"   # S3 API (presigned URLs hit this through SSH)
-      - "127.0.0.1:9001:9001"   # MinIO console (optional SSH tunnel)
+      - "${CLEARTERMS_MINIO_BIND_ADDRESS:-127.0.0.1}:${CLEARTERMS_MINIO_PORT:-9000}:9000" # S3 API; public only in CD mode
+      - "${CLEARTERMS_MINIO_CONSOLE_BIND_ADDRESS:-127.0.0.1}:${CLEARTERMS_MINIO_CONSOLE_PORT:-9001}:9001" # console (optional SSH tunnel)
     volumes:
       - minio_data:/data
     healthcheck:
@@ -67,7 +76,7 @@ services:
         condition: service_healthy
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-clearterms}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-4101fa0c2fbcc934251052f7e280cc0b8655837e1e95825703d8307ed2dde5dd}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-dev-password}
     # Alias uses the same creds as the server so the bucket setup authenticates.
     entrypoint: >
       /bin/sh -c "
@@ -81,7 +90,7 @@ services:
     image: ollama/ollama@sha256:b88c73ace3e115f8ec53dc8761ae1c0aabfa675406e3681786b98757ce050f42
     restart: unless-stopped
     ports:
-      - "127.0.0.1:11434:11434"
+      - "${CLEARTERMS_OLLAMA_BIND_ADDRESS:-127.0.0.1}:${CLEARTERMS_OLLAMA_PORT:-11434}:11434"
     volumes:
       - ollama_data:/root/.ollama
 
@@ -101,6 +110,7 @@ services:
         condition: service_started
     environment:
       OLLAMA_HOST: http://ollama:11434
+      OLLAMA_FALLBACK_MODEL: ${CLEARTERMS_OLLAMA_FALLBACK_MODEL:-qwen2.5:0.5b}
     # A Compose health check would poll this endpoint forever and make Ollama's
     # access log noisy. This one-shot job instead waits only while the server
     # starts, then pulls the model. A bounded wait makes a failed server visible
@@ -118,7 +128,7 @@ services:
           fi
           sleep 1
         done
-        exec ollama pull qwen2.5:0.5b
+        exec ollama pull "$$OLLAMA_FALLBACK_MODEL"
 
   # One-shot schema gate. Keeping migrations out of the web process makes a
   # failed migration visible and prevents multiple backend replicas racing it.
@@ -139,7 +149,7 @@ services:
     restart: unless-stopped
     environment: *backend-environment
     ports:
-      - "127.0.0.1:8000:8000"
+      - "${CLEARTERMS_BACKEND_BIND_ADDRESS:-127.0.0.1}:${CLEARTERMS_BACKEND_PORT:-8000}:8000"
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -160,7 +170,8 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     ports:
-      - "127.0.0.1:5173:8080"   # local browser / SSH tunnel — 8080 = nginx port
+      # Private by default. Public CD mode explicitly supplies 0.0.0.0:80.
+      - "${CLEARTERMS_FRONTEND_BIND_ADDRESS:-127.0.0.1}:${CLEARTERMS_FRONTEND_PORT:-5173}:8080"
     depends_on:
       # Nginx may start as soon as the backend container exists. It retries
       # upstream connections naturally; a permanent Docker health probe here

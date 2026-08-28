@@ -74,6 +74,14 @@ async def analyze(
         analyses = await documents_repo.get_analyses(
             session, document_id, settings.model_version
         )
+        # The job retries OpenRouter failures on Ollama, storing those rows
+        # under their own version. Only use them after a just-completed primary
+        # attempt; an older fallback cache must not suppress a new OpenRouter
+        # attempt on a later request.
+        if not analyses and settings.use_openrouter:
+            analyses = await documents_repo.get_analyses(
+                session, document_id, settings.ollama_fallback_model_version
+            )
     else:
         # analyses is only ever populated inside `if document is not None`
         # above, so reaching this branch (analyses non-empty) implies document
@@ -92,30 +100,37 @@ async def get_analysis_detail(
 ) -> tuple[Document, list[Analysis]]:
     """Per-category breakdown for GET /analyses/{id}; raise if not found.
 
-    Returns only the rows for the current model_version — the detail view shows
-    one score per category, and old versions linger in the cache after a
-    model/prompt bump. Analyses are a shared cache, not per-user rows, so there
-    is no ownership check here — auth alone gates the route.
+    Returns primary-version rows when available. If the most recent attempt
+    fell back from OpenRouter, returns the configured Ollama fallback version.
+    Analyses are a shared cache, not per-user rows, so there is no ownership
+    check here — auth alone gates the route.
     """
     found = await documents_repo.get_document_with_analyses(session, document_id)
     if found is None:
         raise NotFoundError("analysis")
     document, analyses = found
     current = [a for a in analyses if a.model_version == settings.model_version]
+    if not current and settings.use_openrouter:
+        current = [
+            a
+            for a in analyses
+            if a.model_version == settings.ollama_fallback_model_version
+        ]
     return document, current
 
 
 async def run_analysis(session: AsyncSession, document: Document) -> list[Analysis]:
     """Cache-miss path: hand the normalized text to app.agent (which cleans,
     chunks, and takes the per-category max across chunks) and persist the
-    returned scores as Analysis rows (model_version from settings).
+    returned scores as Analysis rows. OpenRouter results use ``model_version``;
+    failover results use ``ollama_fallback_model_version``.
 
     Each ClauseScore becomes one Analysis carrying one Finding per quoted
     clause. Only the parents are added: the relationship cascades, so
     SQLAlchemy inserts each Analysis, reads back its id, and fills in the
     children's analysis_id itself.
     """
-    scores = await classifier.analyze(document.original_text)
+    result = await classifier.analyze_with_fallback(document.original_text)
     analyses = [
         Analysis(
             document_id=document.id,
@@ -123,7 +138,7 @@ async def run_analysis(session: AsyncSession, document: Document) -> list[Analys
             # so the stored label is the slug, not enum coercion's choice.
             category=score.category.value,
             score=score.score,
-            model_version=settings.model_version,
+            model_version=result.model_version,
             findings=[
                 Finding(
                     evidence=finding.evidence,
@@ -133,7 +148,7 @@ async def run_analysis(session: AsyncSession, document: Document) -> list[Analys
                 for finding in score.findings
             ],
         )
-        for score in scores
+        for score in result.scores
     ]
     # Returns our rows, or on a concurrent-run race the winner's cached rows.
     return await documents_repo.save_analyses(session, analyses)

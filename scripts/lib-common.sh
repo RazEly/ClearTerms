@@ -1,16 +1,24 @@
 # Shared helpers for setup.sh and run.sh. Sourced, never executed — no shebang,
 # no `set -e` (the sourcing script owns its own error handling).
 #
-# Everything here concerns the repo-root .env, which Docker Compose reads
-# automatically and Git ignores. Compose expands every service in
-# docker-compose.yml even when only some are started, so the secrets below are
-# required for any compose invocation, not just a full `up`.
+# Everything here concerns the optional repo-root .env, which Docker Compose
+# reads automatically and Git ignores. Compose itself has matching local-only
+# fallbacks, so a fresh clone can run `docker compose up` without this file.
 
-# Required by docker-compose.yml — compose errors out if any is unset.
 COMPOSE_SECRETS=(CLEARTERMS_JWT_SECRET POSTGRES_PASSWORD MINIO_ROOT_PASSWORD)
 
+local_compose_secret() {
+    case "$1" in
+    CLEARTERMS_JWT_SECRET) printf '%s\n' 'dev-jwt-secret-12345678901234567890' ;;
+    POSTGRES_PASSWORD) printf '%s\n' 'dev-password' ;;
+    MINIO_ROOT_PASSWORD) printf '%s\n' 'dev-password' ;;
+    *) return 1 ;;
+    esac
+}
+
 generate_secret() {
-    # 32 bytes as hex — the length docker-compose.yml and .env.example ask for.
+    # 32 bytes as hex — suitable for the production secret values this helper
+    # writes during a VM/CD deployment.
     if command -v openssl >/dev/null 2>&1; then
         openssl rand -hex 32
     else
@@ -33,6 +41,18 @@ compose_secret_is_set() {
     value="$(sed -n "s/^[[:space:]]*${name}[[:space:]]*=[[:space:]]*//p" .env | tail -n 1)"
     value="${value%$'\r'}"
     [[ -n "$value" && "$value" != '""' && "$value" != "''" ]]
+}
+
+compose_secret_is_local_default() {
+    local name="$1" value expected
+
+    # Never replace an explicit caller-provided environment value.
+    [[ -v "$name" ]] && return 1
+    [[ -f .env ]] || return 1
+    value="$(sed -n "s/^[[:space:]]*${name}[[:space:]]*=[[:space:]]*//p" .env | tail -n 1)"
+    value="${value%$'\r'}"
+    expected="$(local_compose_secret "$name")"
+    [[ "$value" == "$expected" ]]
 }
 
 check_compose_secrets() {
@@ -92,7 +112,11 @@ ensure_compose_secrets() {
             return 1
         fi
 
-        if ! compose_secret_is_set "$name"; then
+        # VM/CD exports CLEARTERMS_FORCE_UNIQUE_COMPOSE_SECRETS=1. That lets a
+        # copied local template become unique before its production volumes are
+        # initialized, while ordinary local helpers preserve the local defaults.
+        if ! compose_secret_is_set "$name" || \
+            { [[ "${CLEARTERMS_FORCE_UNIQUE_COMPOSE_SECRETS:-}" == "1" ]] && compose_secret_is_local_default "$name"; }; then
             value="$(generate_secret)"
             set_compose_env "$name" "$value"
             printf 'Generated %s%s in .env.\n' "${label:+$label }" "$name"

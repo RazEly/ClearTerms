@@ -51,17 +51,21 @@ jobs:
       VM_SSH_KNOWN_HOSTS: ${{ secrets.VM_SSH_KNOWN_HOSTS }}
       VM_RUNTIME: ${{ github.event_name == 'workflow_dispatch' && inputs.runtime || secrets.VM_RUNTIME || 'gpu' }}
       VM_DEPLOY_REF: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || inputs.ref }}
+      CLEARTERMS_OPENROUTER_API_KEY: ${{ secrets.CLEARTERMS_OPENROUTER_API_KEY || vars.CLEARTERMS_OPENROUTER_API_KEY }}
+      CLEARTERMS_AGENT_MODEL: ${{ vars.CLEARTERMS_AGENT_MODEL || secrets.CLEARTERMS_AGENT_MODEL }}
+      CLEARTERMS_MODEL_VERSION: ${{ vars.CLEARTERMS_MODEL_VERSION || secrets.CLEARTERMS_MODEL_VERSION }}
     steps:
       - name: Validate deployment configuration
         shell: bash
         run: |
           set -euo pipefail
-          for variable in VM_HOST VM_USER VM_DEPLOY_PATH VM_SSH_PRIVATE_KEY VM_SSH_KNOWN_HOSTS VM_DEPLOY_REF; do
+          for variable in VM_HOST VM_USER VM_DEPLOY_PATH VM_SSH_PRIVATE_KEY VM_SSH_KNOWN_HOSTS VM_DEPLOY_REF CLEARTERMS_OPENROUTER_API_KEY CLEARTERMS_AGENT_MODEL CLEARTERMS_MODEL_VERSION; do
             if [[ -z "${!variable}" ]]; then
               echo "Required deployment configuration is missing: $variable" >&2
               exit 1
             fi
           done
+          python3 -c 'import ipaddress, sys; ipaddress.IPv4Address(sys.argv[1])' "$VM_HOST"
 
       - name: Configure SSH
         shell: bash
@@ -82,11 +86,15 @@ jobs:
             -o StrictHostKeyChecking=yes \
             -o UserKnownHostsFile="$HOME/.ssh/known_hosts" \
             "$VM_USER@$VM_HOST" \
-            bash -s -- "$VM_DEPLOY_PATH" "$VM_DEPLOY_REF" "$VM_RUNTIME" <<'REMOTE'
+            bash -s -- "$VM_DEPLOY_PATH" "$VM_DEPLOY_REF" "$VM_RUNTIME" "$VM_HOST" "$CLEARTERMS_OPENROUTER_API_KEY" "$CLEARTERMS_AGENT_MODEL" "$CLEARTERMS_MODEL_VERSION" <<'REMOTE'
           set -euo pipefail
           deploy_path="$1"
           deploy_ref="$2"
           runtime="$3"
+          public_ip="$4"
+          openrouter_api_key="$5"
+          agent_model="$6"
+          model_version="$7"
 
           case "$runtime" in
             gpu|cpu) ;;
@@ -116,5 +124,8 @@ jobs:
           fi
           git -C "$deploy_path" cat-file -e "$deploy_ref^{commit}"
           git -C "$deploy_path" checkout --detach "$deploy_ref"
-          "$deploy_path/scripts/deploy-vm.sh" "$runtime"
+          export CLEARTERMS_OPENROUTER_API_KEY="$openrouter_api_key"
+          export CLEARTERMS_AGENT_MODEL="$agent_model"
+          export CLEARTERMS_MODEL_VERSION="$model_version"
+          "$deploy_path/scripts/deploy-vm.sh" "$runtime" --public-ip "$public_ip"
           REMOTE

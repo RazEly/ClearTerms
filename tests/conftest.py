@@ -28,10 +28,13 @@ import asyncio
 import functools
 import json
 import os
+import shutil
+import subprocess
 import urllib.error
 import urllib.request
 import uuid
 from collections.abc import AsyncIterator, Iterator
+from pathlib import Path
 
 import httpx
 import pytest
@@ -56,37 +59,115 @@ from app.main import app
 from app.models import Base
 
 # Every tier hits a real agent — no fakes — against a tiny instruct model, so a
-# full run stays under a minute. The `slow` tier (tests/system/) runs against
-# settings.agent_model directly (rather than this override) to prove whatever the
-# configured production model is still works end to end. Override with
+# full run stays within a practical local/CI budget. Override with
 # CLEARTERMS_TEST_AGENT_MODEL if you prefer another small model you already have
 # pulled.
 LIGHT_MODEL = os.environ.get("CLEARTERMS_TEST_AGENT_MODEL", "qwen2.5:0.5b")
+_TEST_OLLAMA_PROJECT = "clearterms-pytest-ollama"
+_test_ollama_environment: dict[str, str] | None = None
+
+
+def _ollama_has_model_at(base_url: str, model: str) -> bool:
+    """Probe an Ollama endpoint without caching a transient startup failure."""
+    try:
+        with urllib.request.urlopen(
+            f"{base_url.rstrip('/')}/api/tags", timeout=3
+        ) as response:
+            tags = json.load(response)
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
+        return False
+    return any(item.get("name") == model for item in tags.get("models", []))
+
+
+def _test_compose(*args: str) -> str:
+    """Run the small Compose-owned Ollama dependency for the pytest suite."""
+    assert _test_ollama_environment is not None
+    result = subprocess.run(
+        ["docker", "compose", "--project-name", _TEST_OLLAMA_PROJECT, *args],
+        cwd=Path(__file__).resolve().parents[1],
+        env=_test_ollama_environment,
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=900,
+    )
+    return result.stdout.strip()
+
+
+def pytest_sessionstart(session: pytest.Session) -> None:
+    """Ensure real-agent tests have their local model before collection.
+
+    Prefer an already-running host Ollama, which is what CI sets up and caches.
+    On a normal developer machine, start just the project's pinned Ollama
+    Compose service and point the test settings at its dynamic loopback port.
+    This happens before ``tests/system/test_agent.py`` is imported, so no test
+    tier is silently omitted during collection.
+    """
+    del session  # pytest hook signature; session state is not needed here.
+    if _ollama_has_model_at(settings.ollama_base_url, LIGHT_MODEL):
+        return
+    if not shutil.which("docker"):
+        raise pytest.UsageError(
+            "Full pytest requires Docker or a reachable Ollama with "
+            f"{LIGHT_MODEL!r} at {settings.ollama_base_url}."
+        )
+
+    global _test_ollama_environment
+    _test_ollama_environment = os.environ.copy()
+    _test_ollama_environment.update(
+        {
+            "CLEARTERMS_OLLAMA_PORT": "0",
+            "CLEARTERMS_OLLAMA_FALLBACK_MODEL": LIGHT_MODEL,
+        }
+    )
+    try:
+        _test_compose("up", "--detach", "ollama")
+        _test_compose("run", "--rm", "ollama-pull")
+        endpoint = _test_compose("port", "ollama", "11434")
+    except subprocess.CalledProcessError as error:
+        detail = error.stderr.strip() or error.stdout.strip()
+        raise pytest.UsageError(f"Could not provision test Ollama: {detail}") from error
+
+    settings.ollama_base_url = f"http://{endpoint}"
+    classifier.build_agent.cache_clear()
+    classifier.build_ollama_fallback_agent.cache_clear()
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    """Remove the Compose-owned test Ollama container and its model volume."""
+    del session, exitstatus
+    if _test_ollama_environment is None:
+        return
+    try:
+        _test_compose("down", "--volumes", "--remove-orphans")
+    except subprocess.CalledProcessError:
+        # Preserve the test result; the unique project name is fixed and the
+        # next run's `up` can recover any container Docker left behind.
+        pass
 
 
 @pytest.fixture(autouse=True)
-def light_agent(request: pytest.FixtureRequest) -> Iterator[None]:
-    """Point the agent at a small, fast model for every non-``slow`` test.
+def light_agent() -> Iterator[None]:
+    """Point the agent at a small, fast model for every test tier.
 
-    ``slow`` tests opt out and run against the production ``settings.agent_model``
-    so the real model stays covered. ``build_agent`` is ``lru_cache``d and reads
-    the model name once, so the cache is cleared around the override to force a
-    rebuild against the right model.
+    The slow tier still makes real model calls, but uses the same known local
+    test model so plain ``uv run pytest`` does not depend on a developer's
+    optional OpenRouter configuration. ``build_agent`` is ``lru_cache``d and
+    reads the model name once, so the cache is cleared around the override.
     """
-    if request.node.get_closest_marker("slow"):
-        yield
-        return
     original_model = settings.agent_model
     original_version = settings.model_version
     settings.agent_model = LIGHT_MODEL
     settings.model_version = f"test-{LIGHT_MODEL}"
     classifier.build_agent.cache_clear()
+    classifier.build_ollama_fallback_agent.cache_clear()
     try:
         yield
     finally:
         settings.agent_model = original_model
         settings.model_version = original_version
         classifier.build_agent.cache_clear()
+        classifier.build_ollama_fallback_agent.cache_clear()
 
 
 @functools.cache
@@ -94,36 +175,31 @@ def ollama_has_model(model: str) -> bool:
     """True if Ollama is up and ``model`` is pulled. Cached per model name.
 
     Shared by the integration analysis tests (which drive the light model
-    end to end) and the system tier. Both hit a real Ollama; when it is not
-    reachable those tests must *skip*, not fail, so a teammate without Ollama
-    can still run the rest of the suite green.
+    end to end) and the system tier. ``pytest_sessionstart`` provisions the
+    model through Docker when a host Ollama is unavailable, so the full suite
+    does not silently omit either tier.
     """
-    try:
-        with urllib.request.urlopen(
-            f"{settings.ollama_base_url.rstrip('/')}/api/tags", timeout=3
-        ) as response:
-            tags = json.load(response)
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError):
-        return False
-    return any(m.get("name") == model for m in tags.get("models", []))
+    return _ollama_has_model_at(settings.ollama_base_url, model)
 
 
 @pytest.fixture(autouse=True)
 def _skip_without_ollama(request: pytest.FixtureRequest) -> None:
-    """Skip a ``needs_ollama``-marked test when the light model is unavailable.
+    """Require the light Ollama model for every ``needs_ollama`` test.
 
     Marked tests exercise the real agent through the light model; unmarked
     tests (the bulk of the suite) never touch Ollama, so this is a no-op for
     them. The reachability probe is cached, so a marked-heavy run pays for it
-    once. ``slow`` tests do their own module-level probe against the production
-    model instead and are excluded here.
+    once. The system tier does the same module-level check against LIGHT_MODEL.
+    A full suite must not silently omit real-agent coverage, so a missing
+    dependency is a failure rather than a skip.
     """
     if request.node.get_closest_marker("needs_ollama") and not ollama_has_model(
         LIGHT_MODEL
     ):
-        pytest.skip(
+        pytest.fail(
             f"Ollama not reachable at {settings.ollama_base_url} "
-            f"or light model {LIGHT_MODEL!r} not pulled"
+            f"or light model {LIGHT_MODEL!r} not pulled",
+            pytrace=False,
         )
 
 

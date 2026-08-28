@@ -283,11 +283,10 @@ score per category. It needs a live Ollama; tests run it against a tiny model.
 ## Running the whole thing
 
 `./setup.sh` is the one-time path on a fresh machine: installs Docker and uv if
-absent, fills the repo-root `.env` (generating any missing secret, never
-overwriting one that is set), `docker compose up -d --build`, waits for
-`/health`, then seeds. Idempotent. `./run.sh docker|dev|seed` is everything
-after that. The `.env` helpers and the health wait are shared between the two
-scripts in `scripts/lib-common.sh` — edit them there, not in either caller.
+absent, materializes the optional repo-root `.env`, `docker compose up -d
+--build`, waits for `/health`, then seeds. Idempotent. `./run.sh docker|dev|seed`
+is everything after that. The Bash `.env` helpers and health wait live in
+`scripts/lib-common.sh` — edit them there, not in an individual caller.
 
 Both published ports bind to `127.0.0.1`, so a server install is reached over an
 SSH tunnel rather than an open port — and it needs **both** 5173 and 9000

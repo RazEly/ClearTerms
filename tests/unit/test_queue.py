@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.agent import classifier
 from app.core.config import settings
 from app.models import Document, User
 from app.services.exceptions import (
@@ -657,10 +658,10 @@ async def test_a_fresh_users_rejected_submission_leaves_no_stray_key(
 
 
 async def _stub_agent(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def _no_scores(text: str) -> list:
-        return []
+    async def _no_scores(text: str) -> object:
+        return classifier.AnalysisRun([], settings.model_version)
 
-    monkeypatch.setattr("app.agent.classifier.analyze", _no_scores)
+    monkeypatch.setattr("app.agent.classifier.analyze_with_fallback", _no_scores)
 
 
 async def test_analyze_issues_no_write_before_submitting(

@@ -35,14 +35,14 @@ async def _storage() -> None:
     await storage.check_ready(settings.readiness_timeout_seconds)
 
 
-def _ollama_probe() -> None:
-    """Require both a reachable Ollama daemon and the configured model."""
+def _ollama_probe(model_name: str) -> None:
+    """Require both a reachable Ollama daemon and the given model."""
     url = f"{settings.ollama_base_url.rstrip('/')}/api/tags"
     with urllib.request.urlopen(url, timeout=settings.readiness_timeout_seconds) as response:
         payload = response.read().decode("utf-8")
     models = json.loads(payload).get("models", [])
-    if not any(model.get("name") == settings.agent_model for model in models):
-        raise RuntimeError(f"configured model {settings.agent_model!r} is unavailable")
+    if not any(model.get("name") == model_name for model in models):
+        raise RuntimeError(f"configured model {model_name!r} is unavailable")
 
 
 def _openrouter_probe() -> None:
@@ -60,8 +60,16 @@ def _openrouter_probe() -> None:
 
 
 async def _model_provider() -> None:
-    probe = _openrouter_probe if settings.use_openrouter else _ollama_probe
-    await asyncio.to_thread(probe)
+    if not settings.use_openrouter:
+        await asyncio.to_thread(_ollama_probe, settings.agent_model)
+        return
+    try:
+        await asyncio.to_thread(_openrouter_probe)
+    except (TimeoutError, OSError, ValueError, urllib.error.URLError):
+        # An OpenRouter outage need not make the service unavailable while the
+        # configured local failover model can still handle analyses.
+        logger.warning("OpenRouter readiness probe failed; checking Ollama fallback")
+        await asyncio.to_thread(_ollama_probe, settings.ollama_fallback_model)
 
 
 async def _check(

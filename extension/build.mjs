@@ -2,7 +2,7 @@
 // copies public/* verbatim. `node build.mjs --watch` rebuilds on change.
 // Kept dependency-free beyond esbuild — MV3 loads the emitted files directly.
 
-import { cpSync, mkdirSync, rmSync } from 'node:fs'
+import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as esbuild from 'esbuild'
@@ -10,6 +10,24 @@ import * as esbuild from 'esbuild'
 const root = dirname(fileURLToPath(import.meta.url))
 const outdir = resolve(root, 'dist')
 const watch = process.argv.includes('--watch')
+
+function webOriginFromEnvironment() {
+  const raw = process.env.CLEARTERMS_WEB_ORIGIN ?? 'http://localhost:5173'
+  let url
+  try {
+    url = new URL(raw)
+  } catch {
+    throw new Error(`CLEARTERMS_WEB_ORIGIN must be an absolute HTTP URL, got: ${raw}`)
+  }
+  if (url.protocol !== 'http:' || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
+    throw new Error(
+      `CLEARTERMS_WEB_ORIGIN must be an origin-only HTTP URL, got: ${raw}`,
+    )
+  }
+  return url.origin
+}
+
+const webOrigin = webOriginFromEnvironment()
 
 // esbuild emits ESM by default; MV3 content scripts must be classic scripts and
 // the worker is registered as one too (manifest omits "type":"module"), so we
@@ -26,11 +44,21 @@ const options = {
   target: 'chrome110',
   outdir,
   logLevel: 'info',
+  define: {
+    __CLEARTERMS_WEB_ORIGIN__: JSON.stringify(webOrigin),
+  },
 }
 
 function copyPublic() {
-  // public/ holds the manifest, popup markup/styles, and icons — copied as-is.
+  // public/ holds the manifest, popup markup/styles, and icons. The manifest
+  // cannot read the bundle's constants, so write its origin declarations from
+  // the same validated build value.
   cpSync(resolve(root, 'public'), outdir, { recursive: true })
+  const manifestPath = resolve(outdir, 'manifest.json')
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+  manifest.host_permissions = [`${webOrigin}/*`]
+  manifest.content_scripts[0].matches = [`${webOrigin}/*`]
+  writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
 }
 
 rmSync(outdir, { recursive: true, force: true })

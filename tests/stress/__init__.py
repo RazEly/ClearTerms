@@ -1,1 +1,1 @@
-"""Opt-in concurrent-load tests; run with ``pytest -m stress``."""
+"""Concurrent-load tests; run only this tier with ``pytest -m stress``."""

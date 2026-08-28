@@ -5,6 +5,7 @@ on what a real model does lives in ``tests/system/test_agent.py``.
 """
 
 import pytest
+from pydantic import SecretStr
 
 from app.agent import classifier
 from app.agent.categories import SCORE_ABSENT
@@ -297,6 +298,53 @@ async def test_classifies_every_chunk_of_the_document(
             max_tokens=settings.chunk_tokens,
         )
     )
+
+
+async def test_openrouter_failure_retries_every_chunk_with_ollama(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Failover never mixes OpenRouter and Ollama scores in one document."""
+    monkeypatch.setattr(settings, "openrouter_api_key", SecretStr("test-key"))
+    monkeypatch.setattr(settings, "chunk_tokens", 12)
+    fallback_seen: list[str] = []
+
+    async def openrouter_failure(text: str) -> ChunkClassification:
+        raise OSError("provider unavailable")
+
+    async def ollama_success(text: str) -> ChunkClassification:
+        fallback_seen.append(text)
+        return densify([])
+
+    monkeypatch.setattr(classifier, "classify_chunk", openrouter_failure)
+    monkeypatch.setattr(classifier, "classify_chunk_with_ollama", ollama_success)
+
+    result = await classifier.analyze_with_fallback(MULTI_SECTION)
+
+    assert result.model_version == settings.ollama_fallback_model_version
+    assert fallback_seen == split_document(
+        MULTI_SECTION,
+        count_tokens=tiktoken_counter(),
+        max_tokens=settings.chunk_tokens,
+    )
+
+
+async def test_successful_openrouter_analysis_does_not_invoke_ollama(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "openrouter_api_key", SecretStr("test-key"))
+
+    async def openrouter_success(text: str) -> ChunkClassification:
+        return densify([])
+
+    async def unexpected_ollama(text: str) -> ChunkClassification:
+        raise AssertionError("Ollama should only run after an OpenRouter error")
+
+    monkeypatch.setattr(classifier, "classify_chunk", openrouter_success)
+    monkeypatch.setattr(classifier, "classify_chunk_with_ollama", unexpected_ollama)
+
+    result = await classifier.analyze_with_fallback("A short agreement.")
+
+    assert result.model_version == settings.model_version
 
 
 async def test_category_score_is_the_max_across_chunks(

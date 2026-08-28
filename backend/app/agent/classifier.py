@@ -1,4 +1,4 @@
-"""TOS chunk classifier: PydanticAI agent against Ollama.
+"""TOS chunk classifier with OpenRouter primary and Ollama fallback.
 
 Plain text in, structured scores out. No cache, db, or preference awareness.
 """
@@ -7,6 +7,8 @@ import asyncio
 import json
 import logging
 import tomllib
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 from functools import lru_cache
 from importlib import resources
 from typing import Any
@@ -45,6 +47,14 @@ MAX_EVIDENCE_RETRIES = 1
 # Ollama serialises requests past OLLAMA_NUM_PARALLEL, so a wider fan-out buys
 # nothing and just queues. Re-measure on the GPU VM and match it to that value.
 MAX_CONCURRENT_CHUNKS = 4
+
+
+@dataclass(frozen=True)
+class AnalysisRun:
+    """Scores plus the cache version of the provider that produced them."""
+
+    scores: list[ClauseScore]
+    model_version: str
 
 
 @lru_cache
@@ -129,9 +139,10 @@ def check_evidence(findings: list[Finding], chunk: str, retry: int) -> list[Find
     return [f for f in findings if id(f) not in dropped]
 
 
-@lru_cache
-def build_agent() -> Agent[str, ChunkFindings]:
-    """Construct the classifier agent. Cached — one per process.
+def _build_agent(
+    model_name: str, provider_kind: str
+) -> Agent[str, ChunkFindings]:
+    """Construct one classifier agent.
 
     ``deps_type=str`` carries the chunk text so the output validator can check
     quoted evidence against the source.
@@ -146,7 +157,7 @@ def build_agent() -> Agent[str, ChunkFindings]:
     on either mode.
     """
     output_type: NativeOutput[ChunkFindings] | type[ChunkFindings]
-    if settings.use_openrouter:
+    if provider_kind == "openrouter":
         provider: OllamaProvider | OpenRouterProvider = OpenRouterProvider(
             api_key=settings.openrouter_api_key.get_secret_value(),
         )
@@ -154,7 +165,7 @@ def build_agent() -> Agent[str, ChunkFindings]:
     else:
         provider = OllamaProvider(base_url=f"{settings.ollama_base_url.rstrip('/')}/v1")
         output_type = NativeOutput(ChunkFindings)
-    model = OpenAIChatModel(settings.agent_model, provider=provider)
+    model = OpenAIChatModel(model_name, provider=provider)
     agent = Agent(
         model,
         deps_type=str,
@@ -175,6 +186,21 @@ def build_agent() -> Agent[str, ChunkFindings]:
     return agent
 
 
+@lru_cache
+def build_agent() -> Agent[str, ChunkFindings]:
+    """Build the primary agent, cached once per process."""
+    return _build_agent(
+        settings.agent_model,
+        "openrouter" if settings.use_openrouter else "ollama",
+    )
+
+
+@lru_cache
+def build_ollama_fallback_agent() -> Agent[str, ChunkFindings]:
+    """Build the local failover agent, cached once per process."""
+    return _build_agent(settings.ollama_fallback_model, "ollama")
+
+
 async def classify_chunk(text: str) -> ChunkClassification:
     """Classify one TOS chunk against all clause categories.
 
@@ -192,6 +218,58 @@ async def classify_chunk(text: str) -> ChunkClassification:
     return densify(result.output.findings)
 
 
+async def classify_chunk_with_ollama(text: str) -> ChunkClassification:
+    """Classify one chunk with the local failover model."""
+    result = await build_ollama_fallback_agent().run(
+        f"/no_think\nExcerpt:\n{text}", deps=text
+    )
+    return densify(result.output.findings)
+
+
+async def _analyze_chunks(
+    text: str,
+    classify_one: Callable[[str], Awaitable[ChunkClassification]],
+) -> list[ClauseScore]:
+    """Chunk, classify concurrently, and merge with the supplied provider."""
+    chunks = split_document(
+        text, count_tokens=tiktoken_counter(), max_tokens=settings.chunk_tokens
+    )
+    limit = asyncio.Semaphore(MAX_CONCURRENT_CHUNKS)
+
+    async def classify(chunk: str) -> ChunkClassification:
+        async with limit:
+            return await classify_one(chunk)
+
+    classified = await asyncio.gather(*(classify(chunk) for chunk in chunks))
+    pooled = [
+        finding
+        for result in classified
+        for score in result.scores
+        for finding in score.findings
+    ]
+    return densify(pooled).scores
+
+
+async def analyze_with_fallback(text: str) -> AnalysisRun:
+    """Analyze with OpenRouter first, then retry the whole document on Ollama.
+
+    Retrying every chunk avoids a document containing a mixture of providers.
+    A fallback result receives its own cache version, so it never makes a later
+    request skip the OpenRouter-first attempt.
+    """
+    try:
+        scores = await _analyze_chunks(text, classify_chunk)
+    except Exception:
+        if not settings.use_openrouter:
+            raise
+        logger.warning(
+            "OpenRouter analysis failed; retrying the document with Ollama"
+        )
+        scores = await _analyze_chunks(text, classify_chunk_with_ollama)
+        return AnalysisRun(scores, settings.ollama_fallback_model_version)
+    return AnalysisRun(scores, settings.model_version)
+
+
 async def analyze(text: str) -> list[ClauseScore]:
     """Classify a whole document: chunk it, score the chunks, merge the results.
 
@@ -206,20 +284,4 @@ async def analyze(text: str) -> list[ClauseScore]:
     per-category max across chunks for free, drops findings repeated verbatim
     in two chunks, and restores the all-six-categories guarantee.
     """
-    chunks = split_document(
-        text, count_tokens=tiktoken_counter(), max_tokens=settings.chunk_tokens
-    )
-    limit = asyncio.Semaphore(MAX_CONCURRENT_CHUNKS)
-
-    async def classify(chunk: str) -> ChunkClassification:
-        async with limit:
-            return await classify_chunk(chunk)
-
-    classified = await asyncio.gather(*(classify(chunk) for chunk in chunks))
-    pooled = [
-        finding
-        for result in classified
-        for score in result.scores
-        for finding in score.findings
-    ]
-    return densify(pooled).scores
+    return (await analyze_with_fallback(text)).scores

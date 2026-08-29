@@ -5,11 +5,10 @@ on what a real model does lives in ``tests/system/test_agent.py``.
 """
 
 import pytest
-from pydantic import SecretStr
-
 from app.agent import classifier
 from app.agent.categories import SCORE_ABSENT
 from app.agent.chunking import (
+    TIKTOKEN_ENCODING,
     find_headings,
     split_document,
     split_sections,
@@ -18,6 +17,7 @@ from app.agent.chunking import (
 from app.agent.output import densify
 from app.core.config import settings
 from app.schemas.analysis import ChunkClassification, ClauseCategory, Finding
+from pydantic import SecretStr
 
 
 def words(text: str) -> int:
@@ -200,22 +200,29 @@ def test_an_empty_document_produces_no_chunks() -> None:
 
 # --- production token counter -----------------------------------------------
 #
-# tiktoken downloads its BPE table on first use and caches it on disk, so the
-# very first run of these two tests on a clean machine needs network access.
+def test_the_default_counter_builds_one_cached_encoding_without_network(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The production counter is cached; unit coverage must stay offline."""
+    calls: list[str] = []
 
+    class FakeEncoding:
+        def encode(self, text: str) -> list[str]:
+            return text.split()
 
-def test_the_default_counter_counts_more_tokens_for_longer_text() -> None:
-    count = tiktoken_counter()
-    assert count("12. Dispute Resolution.") > count("Fees.")
-
-
-def test_the_default_counter_reports_nothing_for_empty_text() -> None:
-    assert tiktoken_counter()("") == 0
-
-
-def test_the_default_counter_is_built_once_per_process() -> None:
-    """Loading the encoding is slow; every chunk must not pay for it."""
-    assert tiktoken_counter() is tiktoken_counter()
+    monkeypatch.setattr(
+        "app.agent.chunking.tiktoken.get_encoding",
+        lambda name: calls.append(name) or FakeEncoding(),
+    )
+    tiktoken_counter.cache_clear()
+    try:
+        count = tiktoken_counter()
+        assert count("12. Dispute Resolution.") > count("Fees.")
+        assert count("") == 0
+        assert count is tiktoken_counter()
+        assert calls == [TIKTOKEN_ENCODING]
+    finally:
+        tiktoken_counter.cache_clear()
 
 
 # --- analyze: whole document ------------------------------------------------

@@ -1,12 +1,12 @@
 """Notifications raised by forum and message activity, end to end."""
 
 import httpx
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.db.repos import notifications as notifications_repo
 from app.db.repos import users as users_repo
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from tests.conftest import signup_headers
-from tests.integration.factories import POST_BODY
+from tests.integration.factories import POST_BODY, fetch_two_cursor_pages
 
 
 async def _user_id(session: AsyncSession, email: str) -> int:
@@ -265,16 +265,6 @@ async def test_the_feed_pages_by_cursor(
             f"/forum/posts/{post_id}/comments", json={"body": body}, headers=bob
         )
 
-    first = (
-        await client.get("/notifications?limit=2", headers=auth_headers)
-    ).json()
+    first, second = await fetch_two_cursor_pages(client, "/notifications", auth_headers)
     assert len(first["items"]) == 2
-    assert first["next_cursor"] is not None
-    second = (
-        await client.get(
-            f"/notifications?limit=2&cursor={first['next_cursor']}",
-            headers=auth_headers,
-        )
-    ).json()
     assert len(second["items"]) == 1
-    assert second["next_cursor"] is None

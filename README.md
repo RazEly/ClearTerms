@@ -186,12 +186,13 @@ For private VM use, including SSH tunnels and GPU deployment, see
 ## How to run the tests
 
 `uv run pytest` runs every backend test tier: unit, integration, security,
-stress, real-model system checks, and the Docker Compose E2E test. It never
-silently skips a tier. Docker is required: tests use a temporary PostgreSQL
-container, and pytest starts the project's pinned Ollama Compose service when a
-suitable host Ollama is not already running. The E2E test starts a separate,
-fully isolated Compose stack with dynamic loopback ports and exercises the
-frontend proxy, authentication, analysis queue, Ollama, and PostgreSQL.
+stress, and System. System includes real-model checks plus an isolated Docker
+Compose E2E test. It never silently skips a tier. Docker is required: tests use
+a temporary PostgreSQL container, and real-agent tests start the project's
+pinned Ollama Compose service when a suitable host Ollama is not already
+running. The Compose System test starts a separate stack with dynamic loopback
+ports and exercises the frontend proxy, authentication, analysis queue, Ollama,
+and PostgreSQL.
 
 ```bash
 # Backend: the complete suite (about two minutes on this machine)
@@ -199,11 +200,8 @@ cd backend
 uv sync
 uv run pytest
 
-# Run only the real-model system tier
-uv run pytest -m slow -v
-
-# Run only the concurrent-load tier
-uv run pytest -m stress -v
+# Backend: local feedback without Ollama, Compose E2E, or load tests
+uv run pytest --fast
 ```
 
 Run the frontend and extension quality checks separately:
@@ -220,12 +218,12 @@ npm run typecheck
 npm run build
 ```
 
-To increase the stress request flood for a soak run, set
-`CLEARTERMS_STRESS_REQUESTS` before running the stress marker:
+To increase the request flood in the complete suite for a soak run, set
+`CLEARTERMS_STRESS_REQUESTS` before the standard command:
 
 ```bash
 cd backend
-CLEARTERMS_STRESS_REQUESTS=1000000 uv run pytest -m stress -v
+CLEARTERMS_STRESS_REQUESTS=1000000 uv run pytest
 ```
 
 ## File structure
@@ -251,7 +249,7 @@ ClearTerms/
 │   ├── unit/                        Isolated business-logic and utility tests
 │   ├── integration/                 API, persistence, and service integration tests
 │   ├── security/                    Authentication, authorization, and hostile-input tests
-│   ├── system/                      Cross-component and real-agent checks
+│   ├── system/                      Cross-component, real-agent, and Compose E2E checks
 │   ├── stress/                      Concurrency and load tests
 ```
 

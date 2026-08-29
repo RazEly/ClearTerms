@@ -4,7 +4,7 @@
 import httpx
 
 from tests.conftest import signup_headers
-from tests.integration.factories import _post_and_comment
+from tests.integration.factories import create_post_and_comment
 
 # --- comments ---
 
@@ -19,7 +19,7 @@ async def test_comment_on_missing_post(
 
 
 async def test_edit_own_comment(client: httpx.AsyncClient, auth_headers: dict) -> None:
-    _, comment_id = await _post_and_comment(client, auth_headers)
+    _, comment_id = await create_post_and_comment(client, auth_headers)
     resp = await client.patch(
         f"/forum/comments/{comment_id}", json={"body": "edited"}, headers=auth_headers
     )
@@ -32,7 +32,7 @@ async def test_edit_own_comment(client: httpx.AsyncClient, auth_headers: dict) -
 async def test_edit_other_users_comment(
     client: httpx.AsyncClient, auth_headers: dict
 ) -> None:
-    _, comment_id = await _post_and_comment(client, auth_headers)
+    _, comment_id = await create_post_and_comment(client, auth_headers)
     mallory = await signup_headers(client, "mallory@example.com")
     resp = await client.patch(
         f"/forum/comments/{comment_id}", json={"body": "hijack"}, headers=mallory
@@ -52,7 +52,7 @@ async def test_edit_missing_comment(
 async def test_delete_own_comment(
     client: httpx.AsyncClient, auth_headers: dict
 ) -> None:
-    _, comment_id = await _post_and_comment(client, auth_headers)
+    _, comment_id = await create_post_and_comment(client, auth_headers)
     resp = await client.delete(f"/forum/comments/{comment_id}", headers=auth_headers)
     assert resp.status_code == 204
 
@@ -60,7 +60,7 @@ async def test_delete_own_comment(
 async def test_delete_other_users_comment(
     client: httpx.AsyncClient, auth_headers: dict
 ) -> None:
-    _, comment_id = await _post_and_comment(client, auth_headers)
+    _, comment_id = await create_post_and_comment(client, auth_headers)
     mallory = await signup_headers(client, "mallory@example.com")
     resp = await client.delete(f"/forum/comments/{comment_id}", headers=mallory)
     assert resp.status_code == 403

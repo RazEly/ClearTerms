@@ -4,6 +4,9 @@ Run from backend/ so the editable install resolves `app`:
 
     uv run --project backend pytest
 
+Use ``--fast`` for the local subset, which deselects real-model, Compose, and
+stress tests before fixtures are set up.
+
 Tests run against a real PostgreSQL database in a throwaway container
 (testcontainers), matching production — no SQLite, so dialect differences (FK
 enforcement, type semantics) can't hide until runtime. One container is started
@@ -11,17 +14,12 @@ per test session; the schema is built once from the ORM metadata. Per-test
 isolation comes from wrapping every test in an outer transaction that is always
 rolled back, so tests never see each other's rows and the schema is never rebuilt.
 
-The `session` fixture yields a session bound to that transaction; the `client`
-fixture overrides `app.db.engine.get_session` to hand every request that same
-session, so writes a request flushes stay visible to later requests in the test
-without needing a commit (the app's repos flush; get_session owns the commit).
-
-`client` also owns an analysis-queue lifecycle — start on entry, stop on exit —
-because httpx.ASGITransport does not run FastAPI's lifespan, which is what
-starts the queue in production. That makes it a per-test resource for the ~100
-tests that take the fixture, not just the ones about analysis: a test that
-leaks a worker task leaks it into a database engine disposed moments later,
-which is why the teardown is in a `finally`.
+The `client` fixture uses the production request dependency with a fresh
+session for every request. Its factory is patched onto the per-test transaction,
+so commits are visible across request boundaries but the outer rollback still
+isolates the test. `analysis_client` adds the queue lifecycle only for tests
+that actually submit analysis jobs, because httpx.ASGITransport does not run
+FastAPI's lifespan.
 """
 
 import asyncio
@@ -39,6 +37,7 @@ from pathlib import Path
 import httpx
 import pytest
 import pytest_asyncio
+from pydantic import SecretStr
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
     AsyncConnection,
@@ -65,6 +64,35 @@ from app.models import Base
 LIGHT_MODEL = os.environ.get("CLEARTERMS_TEST_AGENT_MODEL", "qwen2.5:0.5b")
 _TEST_OLLAMA_PROJECT = "clearterms-pytest-ollama"
 _test_ollama_environment: dict[str, str] | None = None
+
+
+def pytest_addoption(parser: pytest.Parser) -> None:
+    """Register ClearTerms' fast local-feedback mode."""
+    group = parser.getgroup("clearterms")
+    group.addoption(
+        "--fast",
+        action="store_true",
+        help="deselect slow, stress, and real-model tests",
+    )
+
+
+def pytest_collection_modifyitems(
+    config: pytest.Config, items: list[pytest.Item]
+) -> None:
+    """Deselect tests that need Docker, a model, or sustained load for --fast."""
+    if not config.getoption("--fast"):
+        return
+
+    excluded_markers = {"slow", "stress", "needs_ollama"}
+    selected = [
+        item
+        for item in items
+        if not any(item.get_closest_marker(marker) for marker in excluded_markers)
+    ]
+    deselected = [item for item in items if item not in selected]
+    if deselected:
+        config.hook.pytest_deselected(items=deselected)
+        items[:] = selected
 
 
 def _ollama_has_model_at(base_url: str, model: str) -> bool:
@@ -94,21 +122,20 @@ def _test_compose(*args: str) -> str:
     return result.stdout.strip()
 
 
-def pytest_sessionstart(session: pytest.Session) -> None:
-    """Ensure real-agent tests have their local model before collection.
+@pytest.fixture(scope="session")
+def ensure_ollama() -> Iterator[None]:
+    """Provision the light model only for a test that explicitly needs it.
 
-    Prefer an already-running host Ollama, which is what CI sets up and caches.
-    On a normal developer machine, start just the project's pinned Ollama
-    Compose service and point the test settings at its dynamic loopback port.
-    This happens before ``tests/system/test_agent.py`` is imported, so no test
-    tier is silently omitted during collection.
+    A focused unit test must not start Docker merely because the repository also
+    contains real-agent coverage. The fixture is session-scoped, so a full run
+    still provisions at most one Compose-owned Ollama service.
     """
-    del session  # pytest hook signature; session state is not needed here.
     if _ollama_has_model_at(settings.ollama_base_url, LIGHT_MODEL):
+        yield
         return
     if not shutil.which("docker"):
         raise pytest.UsageError(
-            "Full pytest requires Docker or a reachable Ollama with "
+            "A real-agent test requires Docker or a reachable Ollama with "
             f"{LIGHT_MODEL!r} at {settings.ollama_base_url}."
         )
 
@@ -121,29 +148,29 @@ def pytest_sessionstart(session: pytest.Session) -> None:
         }
     )
     try:
-        _test_compose("up", "--detach", "ollama")
-        _test_compose("run", "--rm", "ollama-pull")
-        endpoint = _test_compose("port", "ollama", "11434")
-    except subprocess.CalledProcessError as error:
-        detail = error.stderr.strip() or error.stdout.strip()
-        raise pytest.UsageError(f"Could not provision test Ollama: {detail}") from error
+        try:
+            _test_compose("up", "--detach", "ollama")
+            _test_compose("run", "--rm", "ollama-pull")
+            endpoint = _test_compose("port", "ollama", "11434")
+        except subprocess.CalledProcessError as error:
+            detail = error.stderr.strip() or error.stdout.strip()
+            raise pytest.UsageError(
+                f"Could not provision test Ollama: {detail}"
+            ) from error
 
-    settings.ollama_base_url = f"http://{endpoint}"
-    classifier.build_agent.cache_clear()
-    classifier.build_ollama_fallback_agent.cache_clear()
-
-
-def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
-    """Remove the Compose-owned test Ollama container and its model volume."""
-    del session, exitstatus
-    if _test_ollama_environment is None:
-        return
-    try:
-        _test_compose("down", "--volumes", "--remove-orphans")
-    except subprocess.CalledProcessError:
-        # Preserve the test result; the unique project name is fixed and the
-        # next run's `up` can recover any container Docker left behind.
-        pass
+        settings.ollama_base_url = f"http://{endpoint}"
+        classifier.build_agent.cache_clear()
+        classifier.build_ollama_fallback_agent.cache_clear()
+        ollama_has_model.cache_clear()
+        yield
+    finally:
+        if _test_ollama_environment is not None:
+            try:
+                _test_compose("down", "--volumes", "--remove-orphans")
+            except subprocess.CalledProcessError:
+                # Preserve the test result; the next run's `up` can recover
+                # any container Docker left behind.
+                pass
 
 
 @pytest.fixture(autouse=True)
@@ -151,14 +178,16 @@ def light_agent() -> Iterator[None]:
     """Point the agent at a small, fast model for every test tier.
 
     The slow tier still makes real model calls, but uses the same known local
-    test model so plain ``uv run pytest`` does not depend on a developer's
-    optional OpenRouter configuration. ``build_agent`` is ``lru_cache``d and
-    reads the model name once, so the cache is cleared around the override.
+    test model so plain ``uv run pytest`` never uses a developer's OpenRouter
+    credentials. ``build_agent`` is ``lru_cache``d and reads the configuration
+    once, so the cache is cleared around the override.
     """
     original_model = settings.agent_model
     original_version = settings.model_version
+    original_openrouter_api_key = settings.openrouter_api_key
     settings.agent_model = LIGHT_MODEL
     settings.model_version = f"test-{LIGHT_MODEL}"
+    settings.openrouter_api_key = SecretStr("")
     classifier.build_agent.cache_clear()
     classifier.build_ollama_fallback_agent.cache_clear()
     try:
@@ -166,6 +195,7 @@ def light_agent() -> Iterator[None]:
     finally:
         settings.agent_model = original_model
         settings.model_version = original_version
+        settings.openrouter_api_key = original_openrouter_api_key
         classifier.build_agent.cache_clear()
         classifier.build_ollama_fallback_agent.cache_clear()
 
@@ -174,28 +204,19 @@ def light_agent() -> Iterator[None]:
 def ollama_has_model(model: str) -> bool:
     """True if Ollama is up and ``model`` is pulled. Cached per model name.
 
-    Shared by the integration analysis tests (which drive the light model
-    end to end) and the system tier. ``pytest_sessionstart`` provisions the
-    model through Docker when a host Ollama is unavailable, so the full suite
-    does not silently omit either tier.
+    The lazy ``ensure_ollama`` fixture provisions the model through Docker
+    when a marked test needs it and a host instance is unavailable.
     """
     return _ollama_has_model_at(settings.ollama_base_url, model)
 
 
 @pytest.fixture(autouse=True)
 def _skip_without_ollama(request: pytest.FixtureRequest) -> None:
-    """Require the light Ollama model for every ``needs_ollama`` test.
-
-    Marked tests exercise the real agent through the light model; unmarked
-    tests (the bulk of the suite) never touch Ollama, so this is a no-op for
-    them. The reachability probe is cached, so a marked-heavy run pays for it
-    once. The system tier does the same module-level check against LIGHT_MODEL.
-    A full suite must not silently omit real-agent coverage, so a missing
-    dependency is a failure rather than a skip.
-    """
-    if request.node.get_closest_marker("needs_ollama") and not ollama_has_model(
-        LIGHT_MODEL
-    ):
+    """Provision and require the light model for marked real-agent tests."""
+    if request.node.get_closest_marker("needs_ollama"):
+        request.getfixturevalue("ensure_ollama")
+        if ollama_has_model(LIGHT_MODEL):
+            return
         pytest.fail(
             f"Ollama not reachable at {settings.ollama_base_url} "
             f"or light model {LIGHT_MODEL!r} not pulled",
@@ -262,24 +283,10 @@ async def session(db_connection: AsyncConnection) -> AsyncIterator[AsyncSession]
 
 @pytest_asyncio.fixture
 async def client(
-    session: AsyncSession,
     db_connection: AsyncConnection,
     monkeypatch: pytest.MonkeyPatch,
 ) -> AsyncIterator[httpx.AsyncClient]:
-    from app.db.engine import get_session
-    from app.main import app
-    from app.services.queue import queue
-
-    async def _override_get_session() -> AsyncIterator[AsyncSession]:
-        yield session
-
-    app.dependency_overrides[get_session] = _override_get_session
-    # Bind the global SessionFactory to the per-test connection too. Overriding
-    # get_session only reroutes *request* sessions; a fire-after-response
-    # BackgroundTask (attachment processing) opens its own session straight from
-    # SessionFactory, which otherwise points at the real localhost:5432 — present
-    # on a dev box, absent in CI's testcontainer (random port). Savepoint mode so
-    # the bg task's commits land on the shared connection and roll back at teardown.
+    """HTTP client with production-like, committing request sessions."""
     monkeypatch.setattr(
         engine_module,
         "SessionFactory",
@@ -289,21 +296,18 @@ async def client(
             join_transaction_mode="create_savepoint",
         ),
     )
-    # Shared-connection caveat, specific to this fixture: StaticPool hands every
-    # checkout the same DBAPI connection, so a queue worker's session and the
-    # request session here emit BEGIN/COMMIT/ROLLBACK on ONE connection. A job
-    # that rolls back — get_or_create_document does exactly that to recover from
-    # a lost insert race — therefore rolls back this test's request session too,
-    # discarding e.g. the user auth_headers created. Production never shares a
-    # connection this way. It is why the get-or-create race is tested at the
-    # service layer on file_session_factory (see
-    # test_concurrent_jobs_for_the_same_text_share_one_document) rather than by
-    # driving two concurrent identical-hash requests through this client.
-    # httpx.ASGITransport does not run FastAPI's lifespan, so nothing else
-    # starts the queue for these tests. The worker opens its own session, so it
-    # binds to the same per-test db_connection (savepoint mode) as `session`: a
-    # worker's committed writes land on a shared savepoint the test can see, and
-    # the outer-transaction rollback at teardown still discards everything.
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
+        yield c
+
+
+@pytest_asyncio.fixture
+async def analysis_client(
+    client: httpx.AsyncClient, db_connection: AsyncConnection
+) -> AsyncIterator[httpx.AsyncClient]:
+    """Start the analysis worker only for routes that submit analysis jobs."""
+    from app.services.queue import queue
+
     worker_factory = async_sessionmaker(
         bind=db_connection,
         expire_on_commit=False,
@@ -311,56 +315,9 @@ async def client(
     )
     await queue.start(worker_factory, workers=1)
     try:
-        transport = httpx.ASGITransport(app=app)
-        async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
-            yield c
+        yield client
     finally:
-        # try/finally, not a bare sequence: pytest throws a failing test's
-        # exception into this generator at the `yield` above, so without this
-        # both cleanup steps would be skipped — leaking a worker task whose
-        # session factory is torn down moments later.
         await queue.stop()
-        app.dependency_overrides.clear()
-
-
-@pytest_asyncio.fixture
-async def committing_client(
-    db_connection: AsyncConnection, monkeypatch: pytest.MonkeyPatch
-) -> AsyncIterator[httpx.AsyncClient]:
-    """A client whose requests each get a fresh session from the real get_session.
-
-    The `client` fixture above cannot test the request transaction boundary: it
-    overrides get_session to hand every request one long-lived session, so a
-    flush in request A is visible to request B whether or not anything ever
-    commits. This fixture deliberately leaves get_session alone and gives each
-    request its own session, so data only crosses a request boundary if
-    get_session actually commits.
-
-    Every session binds to the one per-test ``db_connection`` (via the patched
-    SessionFactory), so a real commit in request A lands on a savepoint the whole
-    connection shares and is visible to request B — while the outer transaction's
-    rollback at teardown still discards it all. get_session resolves
-    SessionFactory as a module global on each call, so patching the attribute is
-    enough.
-    """
-    monkeypatch.setattr(
-        engine_module,
-        "SessionFactory",
-        async_sessionmaker(
-            bind=db_connection,
-            expire_on_commit=False,
-            join_transaction_mode="create_savepoint",
-        ),
-    )
-
-    # No dependency_overrides entry: the real, committing get_session is the
-    # thing under test. Assert it, so a leaked override from another fixture
-    # cannot silently turn this back into the shared-session setup.
-    assert engine_module.get_session not in app.dependency_overrides
-
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as c:
-        yield c
 
 
 async def signup_headers(

@@ -1,1 +1,1 @@
-"""Concurrent-load tests; run only this tier with ``pytest -m stress``."""
+"""Concurrent-load tests included in the standard suite and omitted by ``--fast``."""

@@ -3,11 +3,11 @@
 
 import httpx
 import pytest
-
 from app.core.config import settings
 from app.services import auth
+
 from tests.conftest import signup_headers
-from tests.integration.factories import _create_post
+from tests.integration.factories import create_post
 
 # --- input length caps ---
 
@@ -111,7 +111,7 @@ async def test_post_body_at_the_cap_accepted(
 async def test_comment_overlong_body_rejected(
     client: httpx.AsyncClient, auth_headers: dict
 ) -> None:
-    post_id = await _create_post(client, auth_headers)
+    post_id = await create_post(client, auth_headers)
     resp = await client.post(
         f"/forum/posts/{post_id}/comments",
         json={"body": "x" * (settings.max_comment_body_chars + 1)},
@@ -124,7 +124,7 @@ async def test_comment_edit_cannot_exceed_the_create_cap(
     client: httpx.AsyncClient, auth_headers: dict
 ) -> None:
     """Otherwise editing is a way around the cap enforced on create."""
-    post_id = await _create_post(client, auth_headers)
+    post_id = await create_post(client, auth_headers)
     comment_id = (
         await client.post(
             f"/forum/posts/{post_id}/comments",

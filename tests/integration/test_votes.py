@@ -4,14 +4,18 @@
 import httpx
 
 from tests.conftest import signup_headers
-from tests.integration.factories import _create_post, _post_and_comment
+from tests.integration.factories import (
+    create_post,
+    create_post_and_comment,
+    fetch_two_cursor_pages,
+)
 
 # --- votes ---
 
 async def test_vote_post_toggles_and_switches(
     client: httpx.AsyncClient, auth_headers: dict
 ) -> None:
-    post_id = await _create_post(client, auth_headers)
+    post_id = await create_post(client, auth_headers)
 
     resp = await client.put(
         f"/forum/posts/{post_id}/vote", json={"value": 1}, headers=auth_headers
@@ -35,7 +39,7 @@ async def test_vote_post_toggles_and_switches(
 
 
 async def test_vote_comment(client: httpx.AsyncClient, auth_headers: dict) -> None:
-    _, comment_id = await _post_and_comment(client, auth_headers)
+    _, comment_id = await create_post_and_comment(client, auth_headers)
     resp = await client.put(
         f"/forum/comments/{comment_id}/vote", json={"value": -1}, headers=auth_headers
     )
@@ -58,7 +62,7 @@ async def test_vote_missing_target(
 async def test_vote_rejects_bad_value(
     client: httpx.AsyncClient, auth_headers: dict
 ) -> None:
-    post_id = await _create_post(client, auth_headers)
+    post_id = await create_post(client, auth_headers)
     resp = await client.put(
         f"/forum/posts/{post_id}/vote", json={"value": 2}, headers=auth_headers
     )
@@ -68,7 +72,7 @@ async def test_vote_rejects_bad_value(
 async def test_post_read_paths_report_my_vote(
     client: httpx.AsyncClient, auth_headers: dict
 ) -> None:
-    post_id = await _create_post(client, auth_headers)
+    post_id = await create_post(client, auth_headers)
     await client.put(
         f"/forum/posts/{post_id}/vote", json={"value": -1}, headers=auth_headers
     )
@@ -84,7 +88,7 @@ async def test_my_vote_is_per_user(
     client: httpx.AsyncClient, auth_headers: dict
 ) -> None:
     """Counts are global; my_vote is the requester's own and nobody else's."""
-    post_id = await _create_post(client, auth_headers)
+    post_id = await create_post(client, auth_headers)
     await client.put(
         f"/forum/posts/{post_id}/vote", json={"value": 1}, headers=auth_headers
     )
@@ -98,7 +102,7 @@ async def test_my_vote_is_per_user(
 async def test_comment_read_paths_report_my_vote(
     client: httpx.AsyncClient, auth_headers: dict
 ) -> None:
-    post_id, comment_id = await _post_and_comment(client, auth_headers)
+    post_id, comment_id = await create_post_and_comment(client, auth_headers)
     await client.put(
         f"/forum/comments/{comment_id}/vote", json={"value": 1}, headers=auth_headers
     )
@@ -118,7 +122,7 @@ async def test_comment_read_paths_report_my_vote(
 async def test_edit_comment_keeps_vote_state(
     client: httpx.AsyncClient, auth_headers: dict
 ) -> None:
-    _, comment_id = await _post_and_comment(client, auth_headers)
+    _, comment_id = await create_post_and_comment(client, auth_headers)
     await client.put(
         f"/forum/comments/{comment_id}/vote", json={"value": 1}, headers=auth_headers
     )
@@ -139,7 +143,7 @@ async def test_edit_comment_keeps_vote_state(
 async def test_post_author_sees_who_voted_split_by_side(
     client: httpx.AsyncClient, auth_headers: dict
 ) -> None:
-    post_id = await _create_post(client, auth_headers)
+    post_id = await create_post(client, auth_headers)
     bob = await signup_headers(client, "bob@example.com")
     cy = await signup_headers(client, "cy@example.com")
     await client.put(f"/forum/posts/{post_id}/vote", json={"value": 1}, headers=bob)
@@ -167,7 +171,7 @@ async def test_a_non_author_cannot_see_who_voted_on_a_post(
     client: httpx.AsyncClient, auth_headers: dict
 ) -> None:
     """403, not 404: the post itself is public, only the voter list is not."""
-    post_id = await _create_post(client, auth_headers)
+    post_id = await create_post(client, auth_headers)
     bob = await signup_headers(client, "bob@example.com")
     await client.put(f"/forum/posts/{post_id}/vote", json={"value": 1}, headers=bob)
 
@@ -180,7 +184,7 @@ async def test_comment_author_sees_their_own_comment_voters(
 ) -> None:
     """Ownership follows the voted-on thing: the comment's author, not the
     author of the post it sits under."""
-    post_id = await _create_post(client, auth_headers)
+    post_id = await create_post(client, auth_headers)
     bob = await signup_headers(client, "bob@example.com")
     comment_id = (
         await client.post(
@@ -214,25 +218,17 @@ async def test_voter_list_requires_auth_and_404s_for_a_missing_post(
 async def test_voter_list_pages_by_cursor(
     client: httpx.AsyncClient, auth_headers: dict
 ) -> None:
-    post_id = await _create_post(client, auth_headers)
+    post_id = await create_post(client, auth_headers)
     for name in ("bob", "cy", "dee"):
         voter = await signup_headers(client, f"{name}@example.com")
         await client.put(
             f"/forum/posts/{post_id}/vote", json={"value": 1}, headers=voter
         )
 
-    first = (
-        await client.get(f"/forum/posts/{post_id}/votes?limit=2", headers=auth_headers)
-    ).json()
+    first, second = await fetch_two_cursor_pages(
+        client, f"/forum/posts/{post_id}/votes", auth_headers
+    )
     assert len(first["items"]) == 2
-    assert first["next_cursor"] is not None
-    second = (
-        await client.get(
-            f"/forum/posts/{post_id}/votes?limit=2&cursor={first['next_cursor']}",
-            headers=auth_headers,
-        )
-    ).json()
     assert len(second["items"]) == 1
-    assert second["next_cursor"] is None
     seen = [v["email"] for v in first["items"] + second["items"]]
     assert len(set(seen)) == 3

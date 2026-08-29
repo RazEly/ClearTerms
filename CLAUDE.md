@@ -320,15 +320,13 @@ uv run mypy .
 uv run pytest                              # from backend/ — pytest config lives in backend/pyproject.toml
 ```
 
-Tests are organised by **tier package** — `tests/{unit,integration,system}/`,
+Tests are organised by **tier package** — `tests/{unit,integration,security,stress,system}/`,
 each a package (has `__init__.py`, needed so same-named files like
 `unit/test_auth.py` and `integration/test_auth.py` don't collide) of per-module
 `test_*.py` files plus a `factories.py` of helpers shared within that tier.
-`asyncio_mode = "auto"`. Run one tier from `backend/` with
-`uv run pytest -c pyproject.toml ../tests/unit` — passing a path shifts pytest's
-rootdir to the repo root (which has no `pyproject.toml`) and silently drops this
-project's config, so `-c pyproject.toml` is required to keep rootdir on
-`backend/`. A bare `uv run pytest` (no path) needs no `-c`.
+`asyncio_mode = "auto"`. A bare `uv run pytest` from `backend/` runs the
+complete suite; `uv run pytest --fast` deselects real-model, Compose, and
+stress tests for local feedback (while retaining Testcontainers PostgreSQL).
 
 ## Working on the frontend
 

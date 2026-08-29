@@ -1,4 +1,4 @@
-"""E2E coverage for the production-like Docker Compose stack.
+"""System/E2E coverage for the production-like Docker Compose stack.
 
 This is deliberately pytest, rather than a CI-only shell check: plain
 ``uv run pytest`` starts it, exercises the public frontend route, and tears it
@@ -18,7 +18,7 @@ import httpx
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-pytestmark = pytest.mark.e2e
+pytestmark = [pytest.mark.system, pytest.mark.slow]
 
 
 def _compose(project_name: str, environment: dict[str, str], *args: str) -> str:

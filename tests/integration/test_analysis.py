@@ -3,11 +3,13 @@
 
 import httpx
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
-
+from app.agent import classifier
 from app.core.config import settings
 from app.db.repos import documents as documents_repo
 from app.models import Analysis
+from app.schemas.analysis import ClauseCategory, ClauseScore, Finding
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from tests.conftest import signup_headers
 from tests.integration.factories import ANALYZE_BODY
 
@@ -22,24 +24,60 @@ from tests.integration.factories import ANALYZE_BODY
 
 
 @pytest.mark.needs_ollama
-async def test_analyze_returns_verdict_and_id(
-    client: httpx.AsyncClient, auth_headers: dict
+async def test_analyze_persists_classifier_scores_and_returns_the_document_id(
+    analysis_client: httpx.AsyncClient, auth_headers: dict, session: AsyncSession
 ) -> None:
-    resp = await client.post("/analyze", json=ANALYZE_BODY, headers=auth_headers)
+    resp = await analysis_client.post(
+        "/analyze", json=ANALYZE_BODY, headers=auth_headers
+    )
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    # Live agent scores are nondeterministic; assert shape, not a fixed verdict.
     assert body["verdict"] in {"up", "down"}
     assert isinstance(body["analysis_id"], int)
+    scores = await documents_repo.get_analyses(
+        session, body["analysis_id"], settings.model_version
+    )
+    assert len(scores) == len(ClauseCategory)
 
 
-@pytest.mark.needs_ollama
 async def test_analyze_is_cached_across_calls(
-    client: httpx.AsyncClient, auth_headers: dict
+    analysis_client: httpx.AsyncClient,
+    auth_headers: dict,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    first = await client.post("/analyze", json=ANALYZE_BODY, headers=auth_headers)
-    second = await client.post("/analyze", json=ANALYZE_BODY, headers=auth_headers)
-    # Same normalized text -> same document -> same analysis_id.
+    calls: list[str] = []
+
+    async def classify_once(text: str) -> classifier.AnalysisRun:
+        calls.append(text)
+        return classifier.AnalysisRun(
+            [
+                ClauseScore(
+                    category=ClauseCategory.ARBITRATION,
+                    score=2,
+                    findings=[
+                        Finding(
+                            category=ClauseCategory.ARBITRATION,
+                            evidence="binding arbitration",
+                            score=2,
+                            explanation="The clause requires arbitration.",
+                        )
+                    ],
+                )
+            ],
+            settings.model_version,
+        )
+
+    monkeypatch.setattr(classifier, "analyze_with_fallback", classify_once)
+    first = await analysis_client.post(
+        "/analyze", json=ANALYZE_BODY, headers=auth_headers
+    )
+    second = await analysis_client.post(
+        "/analyze", json=ANALYZE_BODY, headers=auth_headers
+    )
+    assert first.status_code == second.status_code == 200
+    # Same normalized text uses the first request's persisted cache, so the
+    # classifier is called once and both responses identify one document.
+    assert calls == [ANALYZE_BODY["text"]]
     assert first.json()["analysis_id"] == second.json()["analysis_id"]
 
 
@@ -54,20 +92,24 @@ async def test_analyze_too_large(
 
 
 @pytest.mark.needs_ollama
-async def test_analysis_detail(client: httpx.AsyncClient, auth_headers: dict) -> None:
+async def test_analysis_detail(
+    analysis_client: httpx.AsyncClient, auth_headers: dict
+) -> None:
     analysis_id = (
-        await client.post("/analyze", json=ANALYZE_BODY, headers=auth_headers)
+        await analysis_client.post(
+            "/analyze", json=ANALYZE_BODY, headers=auth_headers
+        )
     ).json()["analysis_id"]
 
-    resp = await client.get(f"/analyses/{analysis_id}", headers=auth_headers)
+    resp = await analysis_client.get(f"/analyses/{analysis_id}", headers=auth_headers)
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["id"] == analysis_id
     assert body["url"] == "https://ex.test/tos"
-    # One CategoryScore per clause category.
-    assert len(body["scores"]) == 6
-    # Live agent scores are nondeterministic; each must be on the 0-2 scale.
-    assert {s["score"] for s in body["scores"]} <= {0, 1, 2}
+    arbitration = next(s for s in body["scores"] if s["category"] == "arbitration")
+    assert arbitration["score"] > 0
+    assert arbitration["findings"]
+    assert all(finding["evidence"] in ANALYZE_BODY["text"] for finding in arbitration["findings"])
 
 
 async def test_analysis_detail_missing(
@@ -79,11 +121,13 @@ async def test_analysis_detail_missing(
 
 @pytest.mark.needs_ollama
 async def test_history_lists_analyzed_documents(
-    client: httpx.AsyncClient, auth_headers: dict
+    analysis_client: httpx.AsyncClient, auth_headers: dict
 ) -> None:
-    await client.post("/analyze", json=ANALYZE_BODY, headers=auth_headers)
+    await analysis_client.post(
+        "/analyze", json=ANALYZE_BODY, headers=auth_headers
+    )
 
-    resp = await client.get("/history", headers=auth_headers)
+    resp = await analysis_client.get("/history", headers=auth_headers)
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["next_cursor"] is None
@@ -127,7 +171,7 @@ async def test_analysis_detail_is_not_user_scoped(
             model_version=settings.model_version,
         )
     )
-    await session.flush()
+    await session.commit()
 
     bob = await signup_headers(client, "bob@example.com")
     resp = await client.get(f"/analyses/{doc.id}", headers=bob)

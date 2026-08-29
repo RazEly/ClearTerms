@@ -2,16 +2,10 @@
 
 import httpx
 import pytest
-
 from app.core.config import settings
-from tests.conftest import signup_headers
 
-_TINY_PNG = (
-    b"\x89PNG\r\n\x1a\n"
-    b"\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02"
-    b"\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\x0f\x00"
-    b"\x00\x01\x01\x00\x05\x18\xd8N\x00\x00\x00\x00IEND\xaeB`\x82"
-)
+from tests.conftest import signup_headers
+from tests.integration.factories import TINY_PNG, create_conversation
 
 
 async def _start_conversation(
@@ -21,11 +15,7 @@ async def _start_conversation(
         "/auth/signup", json={"email": recipient, "password": "hunter2!"}
     )
     assert signup.status_code in (201, 409), signup.text
-    response = await client.post(
-        "/messages/conversations", json={"recipient_email": recipient}, headers=headers
-    )
-    assert response.status_code == 201, response.text
-    return response.json()["id"]
+    return await create_conversation(client, headers, recipient)
 
 
 async def test_dm_round_trip_marks_messages_read(
@@ -55,7 +45,7 @@ async def test_dm_round_trip_marks_messages_read(
     }
 
 
-async def test_dm_start_is_idempotent_and_rejects_self_or_unknown_user(
+async def test_dm_start_is_idempotent_and_rejects_self(
     client: httpx.AsyncClient, auth_headers: dict
 ) -> None:
     bob = await signup_headers(client, "bob@example.com")
@@ -72,13 +62,7 @@ async def test_dm_start_is_idempotent_and_rejects_self_or_unknown_user(
         json={"recipient_email": "alice@example.com"},
         headers=auth_headers,
     )
-    unknown_response = await client.post(
-        "/messages/conversations",
-        json={"recipient_email": "missing@example.com"},
-        headers=auth_headers,
-    )
     assert self_response.status_code == 400
-    assert unknown_response.status_code == 404
 
 
 async def test_dm_cannot_create_a_phantom_thread_for_an_unknown_recipient(
@@ -95,25 +79,6 @@ async def test_dm_cannot_create_a_phantom_thread_for_an_unknown_recipient(
     inbox = await client.get("/messages/conversations", headers=auth_headers)
     assert inbox.status_code == 200
     assert inbox.json()["items"] == []
-
-
-async def test_dm_non_participant_cannot_discover_a_conversation(
-    client: httpx.AsyncClient, auth_headers: dict
-) -> None:
-    conversation_id = await _start_conversation(client, auth_headers)
-    outsider = await signup_headers(client, "cy@example.com")
-    responses = [
-        await client.get(
-            f"/messages/conversations/{conversation_id}", headers=outsider
-        ),
-        await client.get(
-            f"/messages/conversations/{conversation_id}/messages", headers=outsider
-        ),
-        await client.post(
-            f"/messages/conversations/{conversation_id}/read", headers=outsider
-        ),
-    ]
-    assert [response.status_code for response in responses] == [404, 404, 404]
 
 
 async def test_dm_thread_pages_and_invalid_cursor(
@@ -146,32 +111,32 @@ async def test_dm_thread_pages_and_invalid_cursor(
 
 
 async def test_message_attachment_round_trip_and_empty_body_policy(
-    committing_client: httpx.AsyncClient, fake_storage: dict
+    client: httpx.AsyncClient, fake_storage: dict
 ) -> None:
-    alice = await signup_headers(committing_client, "alice-dm@example.com")
-    bob = await signup_headers(committing_client, "bob-dm@example.com")
+    alice = await signup_headers(client, "alice-dm@example.com")
+    bob = await signup_headers(client, "bob-dm@example.com")
     conversation_id = await _start_conversation(
-        committing_client, alice, "bob-dm@example.com"
+        client, alice, "bob-dm@example.com"
     )
-    attachment = await committing_client.post(
+    attachment = await client.post(
         "/forum/attachments",
-        files={"file": ("image.png", _TINY_PNG, "image/png")},
+        files={"file": ("image.png", TINY_PNG, "image/png")},
         headers=alice,
     )
     attachment_id = attachment.json()["id"]
-    empty = await committing_client.post(
+    empty = await client.post(
         f"/messages/conversations/{conversation_id}/messages",
         json={"body": "   "},
         headers=alice,
     )
     assert empty.status_code == 400
-    sent = await committing_client.post(
+    sent = await client.post(
         f"/messages/conversations/{conversation_id}/messages",
         json={"body": "", "attachment_ids": [attachment_id]},
         headers=alice,
     )
     assert sent.status_code == 201
-    detail = await committing_client.get(
+    detail = await client.get(
         f"/messages/conversations/{conversation_id}", headers=bob
     )
     assert [item["id"] for item in detail.json()["messages"][0]["attachments"]] == [

@@ -3,7 +3,7 @@
 
 import httpx
 
-from tests.integration.factories import POST_BODY, _create_post
+from tests.integration.factories import POST_BODY, create_post, fetch_two_cursor_pages
 
 # --- posts ---
 
@@ -18,7 +18,7 @@ async def test_create_post(client: httpx.AsyncClient, auth_headers: dict) -> Non
 
 
 async def test_list_posts(client: httpx.AsyncClient, auth_headers: dict) -> None:
-    await _create_post(client, auth_headers)
+    await create_post(client, auth_headers)
     resp = await client.get("/forum/posts", headers=auth_headers)
     assert resp.status_code == 200
     body = resp.json()
@@ -32,22 +32,13 @@ async def test_list_posts_paginates_by_cursor(
     client: httpx.AsyncClient, auth_headers: dict
 ) -> None:
     for _ in range(3):
-        await _create_post(client, auth_headers)
+        await create_post(client, auth_headers)
 
-    first = (
-        await client.get("/forum/posts?limit=2", headers=auth_headers)
-    ).json()
+    first, second = await fetch_two_cursor_pages(
+        client, "/forum/posts", auth_headers
+    )
     assert len(first["items"]) == 2
-    assert first["next_cursor"] is not None
-
-    second = (
-        await client.get(
-            f"/forum/posts?limit=2&cursor={first['next_cursor']}",
-            headers=auth_headers,
-        )
-    ).json()
     assert len(second["items"]) == 1
-    assert second["next_cursor"] is None
 
     ids = [p["id"] for p in first["items"]] + [p["id"] for p in second["items"]]
     # No overlap between pages, and every post shows up exactly once.
@@ -66,7 +57,7 @@ async def test_list_posts_rejects_malformed_cursor(
 async def test_comments_paginate_by_cursor(
     client: httpx.AsyncClient, auth_headers: dict
 ) -> None:
-    post_id = await _create_post(client, auth_headers)
+    post_id = await create_post(client, auth_headers)
     for i in range(3):
         await client.post(
             f"/forum/posts/{post_id}/comments",
@@ -74,22 +65,11 @@ async def test_comments_paginate_by_cursor(
             headers=auth_headers,
         )
 
-    first = (
-        await client.get(
-            f"/forum/posts/{post_id}/comments?limit=2", headers=auth_headers
-        )
-    ).json()
+    first, second = await fetch_two_cursor_pages(
+        client, f"/forum/posts/{post_id}/comments", auth_headers
+    )
     assert len(first["items"]) == 2
-    assert first["next_cursor"] is not None
-
-    second = (
-        await client.get(
-            f"/forum/posts/{post_id}/comments?limit=2&cursor={first['next_cursor']}",
-            headers=auth_headers,
-        )
-    ).json()
     assert len(second["items"]) == 1
-    assert second["next_cursor"] is None
 
     bodies = [c["body"] for c in first["items"] + second["items"]]
     # Oldest-first, contiguous across the page boundary.
@@ -99,7 +79,7 @@ async def test_comments_paginate_by_cursor(
 async def test_post_detail_with_comments(
     client: httpx.AsyncClient, auth_headers: dict
 ) -> None:
-    post_id = await _create_post(client, auth_headers)
+    post_id = await create_post(client, auth_headers)
     await client.post(
         f"/forum/posts/{post_id}/comments",
         json={"body": "Same in their privacy policy."},
@@ -119,7 +99,7 @@ async def test_get_missing_post(client: httpx.AsyncClient, auth_headers: dict) -
 
 
 async def test_delete_own_post(client: httpx.AsyncClient, auth_headers: dict) -> None:
-    post_id = await _create_post(client, auth_headers)
+    post_id = await create_post(client, auth_headers)
     resp = await client.delete(f"/forum/posts/{post_id}", headers=auth_headers)
     assert resp.status_code == 204
     resp = await client.get(f"/forum/posts/{post_id}", headers=auth_headers)

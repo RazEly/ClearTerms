@@ -2,16 +2,16 @@
 
 
 import httpx
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.db.repos import forum as forum_repo
 from app.models import CommentVote, PostVote
+from sqlalchemy.ext.asyncio import AsyncSession
+
 from tests.conftest import signup_headers
 from tests.integration.factories import (
     POST_BODY,
-    _comment,
-    _create_post,
-    _post_and_comment,
+    create_comment,
+    create_post,
+    create_post_and_comment,
 )
 
 # --- anonymous posts ---
@@ -87,9 +87,9 @@ async def test_anonymous_post_masks_author_comments_from_others(
     """The post author's own comments inherit the post's anonymity — otherwise
     replying by name under your own anonymous post deanonymizes it."""
     post_id = await _create_anon_post(client, auth_headers)
-    await _comment(client, auth_headers, post_id, "author reply")
+    await create_comment(client, auth_headers, post_id, "author reply")
     other = await signup_headers(client, "bob@example.com")
-    await _comment(client, other, post_id, "bob reply")
+    await create_comment(client, other, post_id, "bob reply")
 
     comments = (await client.get(f"/forum/posts/{post_id}", headers=other)).json()[
         "comments"
@@ -106,7 +106,7 @@ async def test_anonymous_post_author_sees_own_comment_email(
     client: httpx.AsyncClient, auth_headers: dict
 ) -> None:
     post_id = await _create_anon_post(client, auth_headers)
-    await _comment(client, auth_headers, post_id, "author reply")
+    await create_comment(client, auth_headers, post_id, "author reply")
 
     comment = (await client.get(f"/forum/posts/{post_id}", headers=auth_headers)).json()[
         "comments"
@@ -118,7 +118,7 @@ async def test_anonymous_post_author_sees_own_comment_email(
 async def test_comment_on_public_post_is_not_anonymous(
     client: httpx.AsyncClient, auth_headers: dict
 ) -> None:
-    post_id, _ = await _post_and_comment(client, auth_headers)
+    post_id, _ = await create_post_and_comment(client, auth_headers)
     other = await signup_headers(client, "bob@example.com")
 
     comment = (await client.get(f"/forum/posts/{post_id}", headers=other)).json()[
@@ -132,7 +132,7 @@ async def test_edit_comment_keeps_anonymity_flag(
     client: httpx.AsyncClient, auth_headers: dict
 ) -> None:
     post_id = await _create_anon_post(client, auth_headers)
-    comment_id = await _comment(client, auth_headers, post_id, "author reply")
+    comment_id = await create_comment(client, auth_headers, post_id, "author reply")
 
     resp = await client.patch(
         f"/forum/comments/{comment_id}", json={"body": "edited"}, headers=auth_headers
@@ -157,7 +157,7 @@ async def test_delete_post_cascades_children(
     # Deleting a post is one DELETE; the comments.post_id / post_votes.target_id
     # ondelete=CASCADE drops the children in the db (no app-level sweep). Comment
     # votes go two hops: post -> comment -> comment_votes.target_id.
-    post_id, comment_id = await _post_and_comment(client, auth_headers)
+    post_id, comment_id = await create_post_and_comment(client, auth_headers)
     await client.put(
         f"/forum/posts/{post_id}/vote", json={"value": 1}, headers=auth_headers
     )
@@ -177,7 +177,7 @@ async def test_delete_post_cascades_children(
 async def test_delete_other_users_post(
     client: httpx.AsyncClient, auth_headers: dict
 ) -> None:
-    post_id = await _create_post(client, auth_headers)
+    post_id = await create_post(client, auth_headers)
     mallory = await signup_headers(client, "mallory@example.com")
     resp = await client.delete(f"/forum/posts/{post_id}", headers=mallory)
     assert resp.status_code == 403

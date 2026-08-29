@@ -5,9 +5,6 @@ import asyncio
 from collections.abc import Awaitable, Callable
 
 import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-
 from app.agent import classifier
 from app.core.config import settings
 from app.models import Document, User
@@ -17,6 +14,8 @@ from app.services.exceptions import (
     QueueTimeoutError,
 )
 from app.services.queue import AnalysisQueue
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 # --- analysis queue ----------------------------------------------------------
 #
@@ -25,21 +24,6 @@ from app.services.queue import AnalysisQueue
 # `file_session_factory` (a throwaway Postgres database, one independent
 # connection per session) so the worker's session is genuinely independent of
 # the caller's.
-
-
-async def test_submit_runs_the_job_and_returns_its_result(
-    file_session_factory: async_sessionmaker[AsyncSession],
-) -> None:
-    q = AnalysisQueue()
-    await q.start(file_session_factory, workers=1)
-    try:
-
-        async def job(session: AsyncSession) -> str:
-            return "done"
-
-        assert await q.submit(user_id=1, job=job) == "done"
-    finally:
-        await q.stop()
 
 
 async def test_worker_gives_the_job_a_live_session_the_caller_does_not_own(
@@ -105,50 +89,38 @@ async def test_job_exception_propagates_to_the_caller(
         await q.stop()
 
 
-async def test_single_worker_runs_one_job_at_a_time(
-    file_session_factory: async_sessionmaker[AsyncSession],
+@pytest.mark.parametrize(("workers", "jobs"), [(1, 5), (2, 6)])
+async def test_worker_pool_caps_concurrency(
+    file_session_factory: async_sessionmaker[AsyncSession], workers: int, jobs: int
 ) -> None:
     q = AnalysisQueue()
-    await q.start(file_session_factory, workers=1)
+    await q.start(file_session_factory, workers=workers)
     running = 0
     peak = 0
+    all_workers_running = asyncio.Event()
+    release = asyncio.Event()
     try:
 
         async def job(session: AsyncSession) -> None:
             nonlocal running, peak
             running += 1
             peak = max(peak, running)
-            await asyncio.sleep(0.05)
+            if running == workers:
+                all_workers_running.set()
+            await release.wait()
             running -= 1
 
-        await asyncio.gather(*(q.submit(user_id=i, job=job) for i in range(5)))
+        submissions = [
+            asyncio.create_task(q.submit(user_id=i, job=job)) for i in range(jobs)
+        ]
+        await asyncio.wait_for(all_workers_running.wait(), timeout=1)
+        release.set()
+        await asyncio.gather(*submissions)
     finally:
+        release.set()
         await q.stop()
 
-    assert peak == 1
-
-
-async def test_two_workers_run_two_jobs_at_a_time(
-    file_session_factory: async_sessionmaker[AsyncSession],
-) -> None:
-    q = AnalysisQueue()
-    await q.start(file_session_factory, workers=2)
-    running = 0
-    peak = 0
-    try:
-
-        async def job(session: AsyncSession) -> None:
-            nonlocal running, peak
-            running += 1
-            peak = max(peak, running)
-            await asyncio.sleep(0.05)
-            running -= 1
-
-        await asyncio.gather(*(q.submit(user_id=i, job=job) for i in range(6)))
-    finally:
-        await q.stop()
-
-    assert peak == 2
+    assert peak == workers
 
 
 async def test_jobs_from_one_user_run_in_submission_order(
@@ -678,10 +650,9 @@ async def test_analyze_issues_no_write_before_submitting(
     autobegins a transaction on the first SELECT, so that flag is True after a
     harmless read and would be testing the wrong thing.
     """
-    from sqlalchemy import event
-
     from app.services import analysis as analysis_service
     from app.services.queue import AnalysisQueue
+    from sqlalchemy import event
 
     await _stub_agent(monkeypatch)
     q = AnalysisQueue()

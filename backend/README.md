@@ -123,28 +123,20 @@ object store and configured model provider are reachable; otherwise it returns 5
 
 ## Test tiers
 
-Run the regular unit, integration, security, and lightweight system tests:
+Run the full suite, including the real-model, Docker Compose, and stress tests:
 
 ```bash
 uv run pytest
 ```
 
-The slow system checks drive the configured Ollama model and are opt-in:
+For local feedback without Ollama, the isolated Compose stack, or sustained-load
+tests, use the single fast variant. The remaining database tests still use
+Testcontainers PostgreSQL:
 
 ```bash
-uv run pytest -m slow -v
+uv run pytest --fast
 ```
 
-The stress suite creates a concurrent queue burst and is opt-in to keep the
-normal feedback loop fast:
-
-```bash
-uv run pytest -m stress -v
-```
-
-The request-flood check defaults to 2,000 in-process requests. Increase it for
-a pre-deployment soak run (this does not replace network/proxy load testing):
-
-```bash
-CLEARTERMS_STRESS_REQUESTS=1000000 uv run pytest -m stress -v
-```
+The full suite's request-flood check defaults to 2,000 in-process requests.
+Increase `CLEARTERMS_STRESS_REQUESTS` for a pre-deployment soak run; this does
+not replace network or proxy load testing.

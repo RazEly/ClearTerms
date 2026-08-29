@@ -5,10 +5,6 @@ import io
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from starlette.datastructures import Headers, UploadFile
-
 from app.core.config import settings
 from app.db import engine as engine_module
 from app.db.repos import attachments as attachments_repo
@@ -19,13 +15,11 @@ from app.schemas.forum import PostCreate
 from app.services import forum as forum_service
 from app.services import media as media_service
 from app.services.exceptions import FileTooLargeError, UnsupportedMediaTypeError
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from starlette.datastructures import Headers, UploadFile
 
-_TINY_PNG = (
-    b"\x89PNG\r\n\x1a\n"
-    b"\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02"
-    b"\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\x0f\x00"
-    b"\x00\x01\x01\x00\x05\x18\xd8N\x00\x00\x00\x00IEND\xaeB`\x82"
-)
+from tests.integration.factories import TINY_PNG
 
 
 async def test_upload_commits_before_scheduling_processing(
@@ -56,7 +50,7 @@ async def test_upload_commits_before_scheduling_processing(
             in_transaction_at_schedule.append(session.in_transaction())
 
     upload = UploadFile(
-        file=io.BytesIO(_TINY_PNG),
+        file=io.BytesIO(TINY_PNG),
         filename="t.png",
         headers=Headers({"content-type": "image/png"}),
     )
@@ -144,7 +138,7 @@ async def test_cancelled_upload_removes_its_partially_staged_file(
         async def read(self, size: int) -> bytes:
             self.reads += 1
             if self.reads == 1:
-                return _TINY_PNG[:20]
+                return TINY_PNG[:20]
             raise asyncio.CancelledError
 
     monkeypatch.setattr(media_service.tempfile, "NamedTemporaryFile", staged_in_test_dir)

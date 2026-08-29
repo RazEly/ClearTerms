@@ -55,14 +55,12 @@ python_files = ["test_*.py"]
 # Pin backend/ explicitly (relative to rootdir) so `import app` does not depend
 # on the editable install's .pth being honoured.
 pythonpath = ["."]
-# Every pytest tier runs by default. Slow system checks need a live Ollama, and
-# stress tests deliberately create sustained concurrent load, so a machine that
-# runs this command must provide Docker and the configured Ollama model.
+# Every pytest tier runs by default. ``pytest --fast`` deselects slow, stress,
+# and real-model tests for local feedback without Docker or Ollama.
 markers = [
-    "slow: requires a live Ollama server",
+    "slow: real-model or Docker Compose end-to-end check",
     "needs_ollama: drives the real agent via the light model",
     "security: authorization, authentication, input-boundary, and media-isolation checks",
-    "e2e: starts an isolated Docker Compose stack and exercises its public HTTP path",
     "stress: sustained concurrent-load checks",
-    "system: cross-component or external-dependency checks",
+    "system: cross-component checks, including the isolated Docker Compose E2E path",
 ]

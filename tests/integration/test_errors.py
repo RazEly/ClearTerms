@@ -2,6 +2,7 @@
 
 
 import httpx
+import pytest
 
 # --- error mapping ---
 #
@@ -12,9 +13,8 @@ import httpx
 
 async def _probe_app_response(exc: Exception) -> httpx.Response:
     """Raise `exc` from a route on a throwaway app wired with the real handlers."""
-    from fastapi import FastAPI
-
     from app.api.errors import register_exception_handlers
+    from fastapi import FastAPI
 
     probe = FastAPI()
     register_exception_handlers(probe)
@@ -28,30 +28,24 @@ async def _probe_app_response(exc: Exception) -> httpx.Response:
         return await c.get("/boom")
 
 
-async def test_queue_full_maps_to_503() -> None:
-    from app.services.exceptions import QueueFullError
+@pytest.mark.parametrize(
+    ("exception_type", "status_code", "detail", "retry_after"),
+    [
+        ("QueueFullError", 503, "Analysis queue is full, try again shortly", "30"),
+        ("QueueShutdownError", 503, "Analysis is shutting down, try again shortly", "30"),
+        ("QueueTimeoutError", 504, "Analysis is taking longer than expected, try again shortly", None),
+    ],
+)
+async def test_queue_errors_map_to_the_public_http_contract(
+    exception_type: str, status_code: int, detail: str, retry_after: str | None
+) -> None:
+    from app.services import exceptions
 
-    resp = await _probe_app_response(QueueFullError())
-    assert resp.status_code == 503
-    assert resp.json()["detail"] == "Analysis queue is full, try again shortly"
-    assert resp.headers["Retry-After"] == "30"
-
-
-async def test_queue_shutdown_maps_to_503() -> None:
-    from app.services.exceptions import QueueShutdownError
-
-    resp = await _probe_app_response(QueueShutdownError())
-    assert resp.status_code == 503
-    assert resp.json()["detail"] == "Analysis is shutting down, try again shortly"
-    assert resp.headers["Retry-After"] == "30"
-
-
-async def test_queue_timeout_maps_to_504() -> None:
-    from app.services.exceptions import QueueTimeoutError
-
-    resp = await _probe_app_response(QueueTimeoutError())
-    assert resp.status_code == 504
-    assert (
-        resp.json()["detail"]
-        == "Analysis is taking longer than expected, try again shortly"
-    )
+    exception = getattr(exceptions, exception_type)()
+    resp = await _probe_app_response(exception)
+    assert resp.status_code == status_code
+    assert resp.json()["detail"] == detail
+    if retry_after is not None:
+        assert resp.headers["Retry-After"] == retry_after
+    else:
+        assert "Retry-After" not in resp.headers

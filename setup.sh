@@ -196,6 +196,9 @@ ensure_compose_secrets
 step "Building and starting the stack"
 note "First run takes around ten minutes: two image builds plus the qwen2.5:0.5b"
 note "model pull that the backend waits on."
+# setup.sh keeps its existing explicit seed step below so --no-seed remains an
+# effective opt-out. Plain `docker compose up` uses Compose's cold seed service.
+export CLEARTERMS_COLD_SEED=0
 "${docker[@]}" compose up -d --build
 
 step "Waiting for the backend"

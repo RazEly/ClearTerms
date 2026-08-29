@@ -9,6 +9,7 @@ import type { AuthRelayMsg } from './types'
 function relay(): void {
   const msg: AuthRelayMsg = {
     type: 'AUTH_RELAY',
+    origin: location.origin,
     token: localStorage.getItem(PAGE_TOKEN_KEY),
     email: localStorage.getItem(PAGE_EMAIL_KEY),
   }

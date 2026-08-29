@@ -1,11 +1,14 @@
 // Popup UI. Holds no token itself — it only asks the worker for auth state and
 // analysis results, and opens web-app tabs for login / result deep links.
 
-import { HISTORY_URL, LOGIN_URL, analysisDetailUrl } from './config'
+import { PRIMARY_WEB_ORIGIN, analysisDetailUrl, historyUrl, loginUrl } from './config'
 import type { AnalyzeResult, AuthState, DetectResult, Message } from './types'
 
 const root = document.getElementById('root') as HTMLElement
 const emailEl = document.getElementById('email') as HTMLElement
+// Updated when the popup opens so a login prompt keeps using the origin that
+// was reachable for this popup session.
+let selectedWebOrigin = PRIMARY_WEB_ORIGIN
 
 function send<R>(msg: Message): Promise<R> {
   return chrome.runtime.sendMessage(msg) as Promise<R>
@@ -33,10 +36,10 @@ function openTab(url: string): void {
 
 // --- states ---------------------------------------------------------------
 
-function renderLoggedOut(note?: string): void {
+function renderLoggedOut(origin: string, note?: string): void {
   clear()
   const btn = el('button', { className: 'btn-primary', textContent: 'Log in' })
-  btn.addEventListener('click', () => openTab(LOGIN_URL))
+  btn.addEventListener('click', () => openTab(loginUrl(origin)))
   root.append(
     el('p', { className: 'muted', textContent: note ?? 'Log in to ClearTerms to analyze this page.' }),
     btn,
@@ -88,12 +91,12 @@ function renderResult(res: Extract<AnalyzeResult, { ok: true }>): void {
   const detail = el('a', { textContent: 'View full analysis →', href: '#' })
   detail.addEventListener('click', (e) => {
     e.preventDefault()
-    openTab(analysisDetailUrl(res.analysisId))
+    openTab(analysisDetailUrl(res.origin, res.analysisId))
   })
   const history = el('a', { textContent: 'Open history', href: '#' })
   history.addEventListener('click', (e) => {
     e.preventDefault()
-    openTab(HISTORY_URL)
+    openTab(historyUrl(res.origin))
   })
   links.append(detail, history)
 
@@ -111,9 +114,9 @@ function renderResult(res: Extract<AnalyzeResult, { ok: true }>): void {
   }
 }
 
-function renderError(res: Extract<AnalyzeResult, { ok: false }>): void {
+function renderError(res: Extract<AnalyzeResult, { ok: false }>, origin: string): void {
   if (res.error === 'NOT_LOGGED_IN' || res.error === 'UNAUTHORIZED') {
-    renderLoggedOut(res.message)
+    renderLoggedOut(origin, res.message)
     return
   }
   clear()
@@ -128,13 +131,15 @@ async function runAnalyze(): Promise<void> {
   renderAnalyzing()
   const res = await send<AnalyzeResult>({ type: 'ANALYZE_ACTIVE_TAB' })
   if (res.ok) renderResult(res)
-  else renderError(res)
+  else renderError(res, res.origin ?? selectedWebOrigin)
 }
 
 async function init(): Promise<void> {
   const state = await send<AuthState>({ type: 'GET_AUTH_STATE' })
+  const origin = state.origin ?? PRIMARY_WEB_ORIGIN
+  selectedWebOrigin = origin
   if (!state.loggedIn) {
-    renderLoggedOut()
+    renderLoggedOut(origin)
     return
   }
   // Detection is on-demand: injected into the active tab only now, on popup open.

@@ -3,10 +3,12 @@
 
 import httpx
 import pytest
+from starlette.requests import Request
+
+from app.api.deps import client_ip
 from app.core.config import settings
 from app.services import auth
 from app.services import rate_limit as rate_limit_service
-
 from tests.conftest import signup_headers
 from tests.integration.factories import ANALYZE_BODY, POST_BODY
 
@@ -16,6 +18,34 @@ from tests.integration.factories import ANALYZE_BODY, POST_BODY
 # limiter's independent counter session sees request boundaries. The
 # transaction-boundary property (a failed request still counts) is proven at
 # the service tier in unit/test_rate_limit.py; here we prove route wiring.
+
+
+def _request_from(peer_ip: str, forwarded_for: str | None = None) -> Request:
+    headers = [] if forwarded_for is None else [(b"x-forwarded-for", forwarded_for.encode())]
+    return Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/",
+            "headers": headers,
+            "client": (peer_ip, 12345),
+            "server": ("testserver", 80),
+            "scheme": "http",
+        }
+    )
+
+
+def test_client_ip_uses_forwarded_address_only_for_a_trusted_proxy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    request = _request_from("172.23.0.6", "203.0.113.7")
+
+    monkeypatch.setattr(settings, "trust_proxy_headers", False)
+    assert client_ip(request) == "172.23.0.6"
+
+    monkeypatch.setattr(settings, "trust_proxy_headers", True)
+    assert client_ip(request) == "203.0.113.7"
+    assert client_ip(_request_from("172.23.0.6", "203.0.113.7, 198.51.100.1")) == "172.23.0.6"
 
 
 async def test_login_is_rate_limited_per_ip(

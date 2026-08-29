@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from datetime import datetime
+from ipaddress import ip_address
 from typing import Annotated
 
 from fastapi import Depends, HTTPException, Path, Query, Request
@@ -127,15 +128,24 @@ CurrentUserIdDep = Annotated[int, Depends(get_token_user_id)]
 
 
 def client_ip(request: Request) -> str:
-    """Best-effort client IP for per-IP rate limiting.
+    """Return the rate-limit identity for a direct client or trusted proxy.
 
-    ``request.client.host`` is the direct peer. Behind the nginx reverse proxy
-    that becomes the proxy's address, collapsing every caller onto one bucket —
-    so this must switch to a trusted ``X-Forwarded-For`` once TLS/proxy termination
-    lands (see TODO P0-4). XFF stays untrusted until the proxy is the sole ingress
-    and strips any client-supplied header, since it is otherwise spoofable.
+    ``X-Forwarded-For`` is used only when the deployment explicitly opts in.
+    The Compose nginx proxy replaces that header with its own peer address, so
+    callers cannot select a bucket themselves. Reject malformed and chained
+    values rather than treating an unverified value as an address.
     """
-    return request.client.host if request.client else "unknown"
+    direct_ip = request.client.host if request.client else "unknown"
+    if not settings.trust_proxy_headers:
+        return direct_ip
+
+    forwarded_for = request.headers.get("x-forwarded-for")
+    if not forwarded_for or "," in forwarded_for:
+        return direct_ip
+    try:
+        return str(ip_address(forwarded_for.strip()))
+    except ValueError:
+        return direct_ip
 
 
 ClientIpDep = Annotated[str, Depends(client_ip)]

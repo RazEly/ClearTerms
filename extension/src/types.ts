@@ -13,6 +13,7 @@ export type ErrorCode =
 // --- content-token -> background ---
 export interface AuthRelayMsg {
   type: 'AUTH_RELAY'
+  origin: string
   token: string | null
   email: string | null
 }
@@ -54,6 +55,7 @@ export type Message =
 export interface AuthState {
   loggedIn: boolean
   email: string | null
+  origin: string | null
 }
 
 // Result of on-demand detection. `injectable` is false on restricted pages
@@ -70,5 +72,5 @@ export interface ScrapeResult {
 }
 
 export type AnalyzeResult =
-  | { ok: true; verdict: string; analysisId: number; truncated: boolean }
-  | { ok: false; error: ErrorCode; message: string }
+  | { ok: true; verdict: string; analysisId: number; truncated: boolean; origin: string }
+  | { ok: false; error: ErrorCode; message: string; origin?: string }

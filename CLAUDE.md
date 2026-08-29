@@ -282,11 +282,14 @@ score per category. It needs a live Ollama; tests run it against a tiny model.
 
 ## Running the whole thing
 
-`./setup.sh` is the one-time path on a fresh machine: installs Docker and uv if
-absent, materializes the optional repo-root `.env`, `docker compose up -d
---build`, waits for `/health`, then seeds. Idempotent. `./run.sh docker|dev|seed`
-is everything after that. The Bash `.env` helpers and health wait live in
-`scripts/lib-common.sh` — edit them there, not in an individual caller.
+`docker compose up` performs the local cold seed automatically on a fresh
+volume, before the frontend starts; its named marker volume prevents repeat
+seeding on normal restarts. `./setup.sh` remains the one-time convenience path:
+it installs Docker and uv if absent, materializes the optional repo-root `.env`,
+starts Compose, then performs its explicit seed step so `--no-seed` remains an
+opt-out. `./run.sh docker|dev|seed` is everything after that. The Bash `.env`
+helpers and health wait live in `scripts/lib-common.sh` — edit them there, not
+in an individual caller.
 
 Both published ports bind to `127.0.0.1`, so a server install is reached over an
 SSH tunnel rather than an open port — and it needs **both** 5173 and 9000

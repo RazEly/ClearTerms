@@ -17,6 +17,9 @@ x-backend-environment: &backend-environment
   CLEARTERMS_MODEL_VERSION: ${CLEARTERMS_MODEL_VERSION:-qwen2.5-0.5b-v1}
   CLEARTERMS_OLLAMA_FALLBACK_MODEL: ${CLEARTERMS_OLLAMA_FALLBACK_MODEL:-qwen2.5:0.5b}
   CLEARTERMS_OLLAMA_FALLBACK_MODEL_VERSION: ${CLEARTERMS_OLLAMA_FALLBACK_MODEL_VERSION:-qwen2.5-0.5b-v1-fallback}
+  # The private backend is reached publicly only through frontend/nginx, which
+  # replaces X-Forwarded-For with the connecting browser's address.
+  CLEARTERMS_TRUST_PROXY_HEADERS: "true"
   # MinIO — internal endpoint for backend put/get; browser-facing origin used
   # when signing media URLs. The storage wrapper adds /media only after signing,
   # so the frontend can strip it before forwarding on Docker's private network.
@@ -175,9 +178,29 @@ services:
       # Private by default. Public CD mode explicitly supplies 0.0.0.0:80.
       - "${CLEARTERMS_FRONTEND_BIND_ADDRESS:-127.0.0.1}:${CLEARTERMS_FRONTEND_PORT:-5173}:8080"
     depends_on:
-      # Nginx may start as soon as the backend container exists. It retries
-      # upstream connections naturally; a permanent Docker health probe here
-      # would only produce repetitive successful /health access logs.
+      backend:
+        condition: service_started
+      # A fresh local stack should be usable with its demo data already in
+      # place. The one-shot service immediately succeeds on later restarts.
+      seed:
+        condition: service_completed_successfully
+
+  # Local-only one-shot initialization. It runs the existing seed driver from
+  # scripts/ with the already-built backend image and reaches the API over the
+  # Compose network. A named marker volume makes this a cold-volume operation,
+  # not work repeated on every ordinary `docker compose up`.
+  seed:
+    image: *backend-image
+    restart: "no"
+    user: "0:0"
+    environment:
+      CLEARTERMS_COLD_SEED: ${CLEARTERMS_COLD_SEED:-1}
+      CLEARTERMS_SEED_DATABASE_URL: postgresql://clearterms:${POSTGRES_PASSWORD:-dev-password}@db:5432/clearterms
+    volumes:
+      - ./scripts:/scripts:ro
+      - seed_state:/seed-state
+    entrypoint: ["/bin/sh", "/scripts/seed-compose.sh"]
+    depends_on:
       backend:
         condition: service_started
 
@@ -185,3 +208,4 @@ volumes:
   pgdata:
   minio_data:
   ollama_data:
+  seed_state:

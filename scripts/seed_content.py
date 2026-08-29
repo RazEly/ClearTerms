@@ -10,7 +10,7 @@ Image slots are named by kind (see ``seed_images.KINDS``); the driver renders
 each kind once, uploads it, and hands the attachment id to whatever claims it.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 # ---------------------------------------------------------------------------
 # Users
@@ -33,9 +33,6 @@ USERS: list[SeedUser] = [
     SeedUser("amit.shalev@example.com", ("termination", "liability")),
     SeedUser("rina.wolfe@example.com"),
     SeedUser("jonas.brandt@example.com", ("arbitration",)),
-    SeedUser("priya.nair@example.com", ("content_licensing",)),
-    SeedUser("tomer.levin@example.com", ("data_collection", "arbitration")),
-    SeedUser("sofia.marchetti@example.com"),
 ]
 
 
@@ -659,3 +656,45 @@ THREADS: list[SeedThread] = [
         ),
     ),
 ]
+
+
+def _keep_active_users_only() -> None:
+    """Keep every reference in the local seed corpus within ``USERS``.
+
+    The Compose cold seed intentionally creates no more accounts than the
+    public signup limiter permits from one container IP.  Retain the portion
+    of the richer fixture authored by those five users and remove votes,
+    comments, and conversations belonging to inactive fixture users.
+    """
+
+    active_count = len(USERS)
+
+    def active(index: int) -> bool:
+        return 0 <= index < active_count
+
+    POSTS[:] = [
+        replace(
+            post,
+            likes=tuple(index for index in post.likes if active(index)),
+            dislikes=tuple(index for index in post.dislikes if active(index)),
+            comments=tuple(
+                replace(
+                    comment,
+                    likes=tuple(index for index in comment.likes if active(index)),
+                    dislikes=tuple(
+                        index for index in comment.dislikes if active(index)
+                    ),
+                )
+                for comment in post.comments
+                if active(comment.author)
+            ),
+        )
+        for post in POSTS
+        if active(post.author)
+    ]
+    THREADS[:] = [
+        thread for thread in THREADS if all(active(index) for index in thread.participants)
+    ]
+
+
+_keep_active_users_only()

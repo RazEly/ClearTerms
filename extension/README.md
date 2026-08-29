@@ -37,20 +37,26 @@ rebuild.
 
 ## Config / origins
 
-The build takes one optional origin and writes it into both the bundled code and
-the generated manifest permissions. The API is reached through the web app's
-`/api` proxy, so port 8000 is never needed by the extension.
+The build prefers the deployed VM at `http://20.120.20.113`. Before it opens a
+login page or analyzes a document, the extension checks that VM's `/api/health`
+endpoint and automatically falls back to `http://localhost:5173` when the VM is
+unavailable (including through the private SSH-tunnel workflow). It has
+permissions and token storage for both origins, because they may use separate
+sessions.
+
+Set `CLEARTERMS_WEB_ORIGIN` only to replace the preferred VM; localhost remains
+the fallback. The API is reached through the web app's `/api` proxy, so port
+8000 is never needed by the extension.
 
 ```bash
-# Local default: http://localhost:5173
+# Default: VM first, then localhost if the VM is unavailable
 npm run build
 
-# Public HTTP VM
+# Different public HTTP VM, with localhost still as fallback
 CLEARTERMS_WEB_ORIGIN=http://203.0.113.10 npm run build
 ```
 
 `CLEARTERMS_WEB_ORIGIN` must be an origin-only HTTP URL (no path, query, or
 credentials). Reload `extension/dist` after every rebuild.
 
-For private VM use, keep the localhost default and use the SSH tunnel workflow
-in [the VM deployment guide](../docs/vm-deployment.md).
+For a local-only build, set `CLEARTERMS_WEB_ORIGIN=http://localhost:5173`.

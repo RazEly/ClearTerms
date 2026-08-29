@@ -90,6 +90,9 @@ fi
 # Re-runs keep the existing values, which is essential for already-initialized
 # PostgreSQL and MinIO data.
 export CLEARTERMS_FORCE_UNIQUE_COMPOSE_SECRETS=1
+# Demo data is for a fresh local clone only. The Compose seed service remains
+# present for a uniform graph but exits immediately on VM/CD deployments.
+export CLEARTERMS_COLD_SEED=0
 ensure_compose_secrets
 
 if [[ -n "${CLEARTERMS_OPENROUTER_API_KEY:-}" ]]; then

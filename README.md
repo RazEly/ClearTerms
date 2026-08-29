@@ -28,9 +28,11 @@ The stack comprises:
 ### Choose a run method
 
 Docker Compose is the recommended, cross-platform option. It starts PostgreSQL,
-MinIO, Ollama, the backend, and the frontend in containers. `run.sh` is a Bash
-helper for local development: it can start the same containerized stack, or run
-the backend and frontend on the host with hot reload.
+MinIO, Ollama, the backend, frontend, and a one-shot cold seed in containers.
+On a fresh local volume the seed creates demo users, forum activity, messages,
+and images before the frontend starts. `run.sh` is a Bash helper for local
+development: it can start the same containerized stack, or run the backend and
+frontend on the host with hot reload.
 
 | Option | Best for | Command |
 | --- | --- | --- |
@@ -39,10 +41,12 @@ the backend and frontend on the host with hot reload.
 | `run.sh dev` | Linux/macOS (or WSL) hot-reload development | `./run.sh dev` |
 | `run.sh seed` | Adding or refreshing demo data in a running stack | `./run.sh seed` |
 
-The first start downloads the Ollama model and builds the local images, so allow
-several minutes. The app is available at <http://localhost:5173> once the
-backend readiness check succeeds. The API is available at
-<http://localhost:8000>.
+The first start downloads the Ollama model, builds the local images, and applies
+the cold seed, so allow several minutes. The app is available at
+<http://localhost:5173> once initialization completes. The API is available at
+<http://localhost:8000>. Stop/restart cycles preserve the seed marker and do
+not replay demo data; `docker compose down --volumes` creates a fresh cold-seed
+environment.
 
 ### Dependencies
 

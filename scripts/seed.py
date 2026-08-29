@@ -3,9 +3,10 @@
     ./run.sh seed              # waits for the backend, then runs this
     ./run.sh seed --days 40    # extra args pass straight through
 
-Or directly, against a stack that is already up:
+Or directly, against a stack that is already up (Compose runs this
+automatically for a new local volume):
 
-    docker compose up -d db minio createbucket backend
+    docker compose up -d
     uv run --project backend python scripts/seed.py
 
 Everything goes through the public HTTP API, so the seeded state is exactly
@@ -714,7 +715,7 @@ async def run(args: argparse.Namespace) -> None:
         except (httpx.HTTPError, httpx.InvalidURL) as exc:
             raise SystemExit(
                 f"Cannot reach the backend at {args.base_url} ({exc}).\n"
-                f"Start it with: docker compose up -d db minio createbucket backend"
+                f"Start it with: docker compose up -d"
             ) from None
 
         print("users")

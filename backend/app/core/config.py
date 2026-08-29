@@ -113,6 +113,10 @@ class Settings(BaseSettings):
     rate_limit_analyze_window_seconds: int = 3600
     # Public account creation is unauthenticated, so its limiter is keyed by
     # client IP. All remaining write limits are keyed by the authenticated user.
+    # Only enable this when a sole, trusted reverse proxy overwrites
+    # X-Forwarded-For. Direct app deployments must leave it off: clients can
+    # otherwise choose their own rate-limit bucket by spoofing that header.
+    trust_proxy_headers: bool = False
     rate_limit_signup_max: int = 5
     rate_limit_signup_window_seconds: int = 3600
     rate_limit_upload_max: int = 20

@@ -10,9 +10,11 @@ import * as esbuild from 'esbuild'
 const root = dirname(fileURLToPath(import.meta.url))
 const outdir = resolve(root, 'dist')
 const watch = process.argv.includes('--watch')
+const defaultWebOrigin = 'http://20.120.20.113'
+const localhostWebOrigin = 'http://localhost:5173'
 
 function webOriginFromEnvironment() {
-  const raw = process.env.CLEARTERMS_WEB_ORIGIN ?? 'http://localhost:5173'
+  const raw = process.env.CLEARTERMS_WEB_ORIGIN ?? defaultWebOrigin
   let url
   try {
     url = new URL(raw)
@@ -28,6 +30,10 @@ function webOriginFromEnvironment() {
 }
 
 const webOrigin = webOriginFromEnvironment()
+// A local app (or the standard SSH tunnel) remains an automatic fallback when
+// the preferred VM cannot be reached. Dedupe makes an explicitly local build
+// local-only.
+const webOrigins = [...new Set([webOrigin, localhostWebOrigin])]
 
 // esbuild emits ESM by default; MV3 content scripts must be classic scripts and
 // the worker is registered as one too (manifest omits "type":"module"), so we
@@ -45,7 +51,7 @@ const options = {
   outdir,
   logLevel: 'info',
   define: {
-    __CLEARTERMS_WEB_ORIGIN__: JSON.stringify(webOrigin),
+    __CLEARTERMS_WEB_ORIGINS__: JSON.stringify(webOrigins),
   },
 }
 
@@ -56,8 +62,9 @@ function copyPublic() {
   cpSync(resolve(root, 'public'), outdir, { recursive: true })
   const manifestPath = resolve(outdir, 'manifest.json')
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
-  manifest.host_permissions = [`${webOrigin}/*`]
-  manifest.content_scripts[0].matches = [`${webOrigin}/*`]
+  const originMatches = webOrigins.map((origin) => `${origin}/*`)
+  manifest.host_permissions = originMatches
+  manifest.content_scripts[0].matches = originMatches
   writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
 }
 

@@ -650,8 +650,3 @@ async def list_comment_voters(
     if comment.user_id != user_id:
         raise NotOwnerError()
     return await _voter_page(session, CommentVote, comment_id, limit, value, cursor)
-
-
-def check_rate_limit(user_id: int) -> None:
-    """Phase-2 guardrail: raise when the user exceeds posting rate limits."""
-    raise NotImplementedError

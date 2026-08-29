@@ -1,20 +1,28 @@
-// `build.mjs` injects this value and writes matching manifest permissions. The
-// default preserves the fully local development experience; a public VM build
-// supplies CLEARTERMS_WEB_ORIGIN=http://<vm-ip>.
-declare const __CLEARTERMS_WEB_ORIGIN__: string
+// `build.mjs` injects these preferred-to-fallback origins and writes matching
+// manifest permissions. The default is the public VM; localhost is retained
+// for an unavailable VM and the private SSH-tunnel workflow.
+declare const __CLEARTERMS_WEB_ORIGINS__: readonly string[]
 
-export const WEB_ORIGIN = __CLEARTERMS_WEB_ORIGIN__
+export const WEB_ORIGINS = __CLEARTERMS_WEB_ORIGINS__
+export const PRIMARY_WEB_ORIGIN = WEB_ORIGINS[0]
 // The frontend proxy is the extension's only backend entry point. This keeps
 // the FastAPI port private in both local and public deployments.
-export const BACKEND_ORIGIN = `${WEB_ORIGIN}/api`
+export function backendOrigin(webOrigin: string): string {
+  return `${webOrigin}/api`
+}
 
 export const LOGIN_PATH = '/login'
 export const ANALYZE_PATH = '/analyze'
-export const HISTORY_URL = `${WEB_ORIGIN}/history`
-export const LOGIN_URL = `${WEB_ORIGIN}${LOGIN_PATH}`
+export function historyUrl(webOrigin: string): string {
+  return `${webOrigin}/history`
+}
 
-export function analysisDetailUrl(id: number): string {
-  return `${WEB_ORIGIN}/analyses/${id}`
+export function loginUrl(webOrigin: string): string {
+  return `${webOrigin}${LOGIN_PATH}`
+}
+
+export function analysisDetailUrl(webOrigin: string, id: number): string {
+  return `${webOrigin}/analyses/${id}`
 }
 
 // Mirrors frontend/src/auth/storage.ts — the web app writes the session here and
@@ -22,10 +30,9 @@ export function analysisDetailUrl(id: number): string {
 export const PAGE_TOKEN_KEY = 'clearterms.token'
 export const PAGE_EMAIL_KEY = 'clearterms.email'
 
-// Keys the extension caches under in chrome.storage.local (namespaced separately
-// from the page keys above to avoid confusion).
-export const CACHE_TOKEN_KEY = 'ct_token'
-export const CACHE_EMAIL_KEY = 'ct_email'
+// Per-origin sessions cached under chrome.storage.local. The VM and localhost
+// have separate localStorage and may sign JWTs with different secrets.
+export const CACHE_SESSIONS_KEY = 'ct_sessions'
 
 // Margin under the backend's max_analyze_bytes (1_000_000) so a slightly-off
 // byte estimate never trips the 413.

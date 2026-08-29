@@ -25,29 +25,6 @@ The stack comprises:
 
 ## How to run
 
-### Choose a run method
-
-Docker Compose is the recommended, cross-platform option. It starts PostgreSQL,
-MinIO, Ollama, the backend, frontend, and a one-shot cold seed in containers.
-On a fresh local volume the seed creates demo users, forum activity, messages,
-and images before the frontend starts. `run.sh` is a Bash helper for local
-development: it can start the same containerized stack, or run the backend and
-frontend on the host with hot reload.
-
-| Option | Best for | Command |
-| --- | --- | --- |
-| Docker Compose | Linux, macOS, Windows, or a production-like local stack | `docker compose up --detach --build` |
-| `run.sh docker` | A foreground containerized stack from a Bash shell | `./run.sh docker` |
-| `run.sh dev` | Linux/macOS (or WSL) hot-reload development | `./run.sh dev` |
-| `run.sh seed` | Adding or refreshing demo data in a running stack | `./run.sh seed` |
-
-The first start downloads the Ollama model, builds the local images, and applies
-the cold seed, so allow several minutes. The app is available at
-<http://localhost:5173> once initialization completes. The API is available at
-<http://localhost:8000>. Stop/restart cycles preserve the seed marker and do
-not replay demo data; `docker compose down --volumes` creates a fresh cold-seed
-environment.
-
 ### Dependencies
 
 All platforms need Git and enough Docker disk space and memory for the Ollama
@@ -55,10 +32,6 @@ model.
 
 - **Docker Compose path:** Docker Engine plus the Compose V2 plugin on Linux,
   or Docker Desktop on macOS and Windows. Windows must use Linux containers;
-  the WSL 2 backend is recommended.
-- **`run.sh dev` path:** Bash, Docker Compose, [uv](https://docs.astral.sh/uv/),
-  Node.js 22+, npm, and Ollama installed on the host. It runs PostgreSQL and
-  MinIO in Docker, but runs the API, Vite dev server, and Ollama on the host.
 - **Tests:** Docker is required because the backend test suite starts a
   throwaway PostgreSQL container. `uv` is required for backend tests; Node.js
   22+ and npm are required for frontend and extension checks.
@@ -75,92 +48,16 @@ For a VM/CD deployment, use `scripts/deploy-vm.sh` instead. It generates
 unique ignored `.env` credentials before PostgreSQL and MinIO create persistent
 volumes. Do not take a local default data volume and expose it publicly.
 
-### Linux
+### Installation
 
-1. Install Git, Docker Engine, and the Compose V2 plugin. Ensure your user can
-   run `docker` without `sudo`.
+1. Install Git, Docker and Compose V2.
 2. Clone the repository and enter it:
 
    ```bash
    git clone https://github.com/razilai/ClearTerms.git
    cd ClearTerms
-   ```
-
-3. Start with either approach:
-
-   ```bash
-   # Start all services (loopback-only local defaults)
-   docker compose up --detach --build
-
-   # Or: one-time dependency/secrets setup, build, start, and seed demo data
-   ./setup.sh
-
-   # Later foreground containerized runs
-   ./run.sh docker
-
-   # Or: host backend + Vite hot reload, Docker data services
-   ./run.sh dev
-   ```
-
-`setup.sh` can install missing Docker and `uv` on apt-based Linux systems after
-confirmation. It is intended for a first machine setup, not ordinary restarts.
-
-### macOS
-
-1. Install Git and Docker Desktop, then start Docker Desktop.
-2. Clone the repository and use either Docker Compose or the Bash helper:
-
-   ```bash
-   git clone https://github.com/razilai/ClearTerms.git
-   cd ClearTerms
-
-   docker compose up --detach --build
-   # or, for first-time setup and demo data:
-   ./setup.sh
-   ```
-
-Apple Silicon is supported through the default CPU stack. `./run.sh dev` also
-works when its host-development dependencies are installed. GPU mode is not
-available on macOS.
-
-### Windows
-
-1. Install Git and Docker Desktop. Configure Docker Desktop to use Linux
-   containers and the WSL 2 backend.
-2. Clone the repository in a WSL distribution (recommended), then run:
-
-   ```bash
-   git clone https://github.com/razilai/ClearTerms.git
-   cd ClearTerms
    docker compose up --detach --build
    ```
-
-   In PowerShell, run `docker compose up --detach --build` from the cloned
-   repository.
-
-`run.sh`, `setup.sh`, and the shell scripts under `scripts/` require Bash. Use
-them from WSL or Git Bash, rather than Command Prompt or PowerShell.
-### Manage the Docker stack
-
-```bash
-# Confirm that dependencies, storage, and the model are ready
-curl --fail http://localhost:8000/ready
-
-# Follow service logs
-docker compose logs --follow
-
-# Stop containers while retaining volumes and data
-docker compose stop
-
-# Stop and remove containers and networks (named volumes remain)
-docker compose down
-```
-
-In PowerShell, check readiness with:
-
-```powershell
-Invoke-WebRequest http://localhost:8000/ready | Select-Object -Expand StatusCode
-```
 
 For an NVIDIA-enabled Linux machine with Docker's NVIDIA runtime, start with
 the GPU overlay:
@@ -169,57 +66,24 @@ the GPU overlay:
 docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --detach --build
 ```
 
-### Build and load the Chrome extension
+### Load the Chrome extension
 
-With the app running on the same machine:
-
-```bash
-cd extension
-npm ci
-npm run build
-```
-
-Open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**,
-and select `extension/dist`. Rebuild and reload the extension after source
-changes. The extension uses the web app's login session, so sign in to the web
-app before analysing a page.
-
-For private VM use, including SSH tunnels and GPU deployment, see
-[the VM deployment guide](docs/vm-deployment.md).
+1. Open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**,
+2. Select `extension/dist`.
+3. Sign in using the extension icon in the browser toolbar.
 
 ## How to run the tests
 
-`uv run pytest` runs every backend test tier: unit, integration, security,
-stress, and System. System includes real-model checks plus an isolated Docker
-Compose E2E test. It never silently skips a tier. Docker is required: tests use
-a temporary PostgreSQL container, and real-agent tests start the project's
-pinned Ollama Compose service when a suitable host Ollama is not already
-running. The Compose System test starts a separate stack with dynamic loopback
-ports and exercises the frontend proxy, authentication, analysis queue, Ollama,
-and PostgreSQL.
+From the project root:
 
 ```bash
-# Backend: the complete suite (about two minutes on this machine)
+# Complete suite:
 cd backend
 uv sync
 uv run pytest
 
-# Backend: local feedback without Ollama, Compose E2E, or load tests
+# Skipping model loading & stress tests:
 uv run pytest --fast
-```
-
-Run the frontend and extension quality checks separately:
-
-```bash
-cd frontend
-npm ci
-npm run lint
-npm run build
-
-cd ../extension
-npm ci
-npm run typecheck
-npm run build
 ```
 
 To increase the request flood in the complete suite for a soak run, set
@@ -236,7 +100,7 @@ This is an short overview of the main components of the backend, not a comprehen
 
 ```text
 ClearTerms/
-├── backeend/
+├── backend/
 │   ├── app/
 │   │   ├── api/                     HTTP routes
 │   │   ├── agent/                   LLM classification, chunking, prompts

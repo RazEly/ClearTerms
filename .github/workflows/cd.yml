@@ -101,9 +101,48 @@ jobs:
             *) echo "VM_RUNTIME must be gpu or cpu, got: $runtime" >&2; exit 2 ;;
           esac
 
-          if [[ ! -d "$deploy_path/.git" ]]; then
-            echo "VM_DEPLOY_PATH is not a Git checkout: $deploy_path" >&2
-            exit 1
+          repository_url="https://github.com/razilai/ClearTerms.git"
+
+          # The VM checkout is deployment state. A VM disk repair or a mistaken
+          # cleanup can remove only its .git directory while leaving the deployed
+          # files (and the ignored .env containing persistent credentials) intact.
+          # Recover only when those files exactly equal a commit reachable from
+          # origin/main; never turn an arbitrary non-Git directory into a checkout.
+          if ! git -C "$deploy_path" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+            if [[ ! -e "$deploy_path" ]] || [[ -d "$deploy_path" && -z "$(find "$deploy_path" -mindepth 1 -maxdepth 1 -print -quit)" ]]; then
+              mkdir -p "$(dirname -- "$deploy_path")"
+              git clone --origin origin "$repository_url" "$deploy_path"
+            elif [[ -d "$deploy_path" && ! -e "$deploy_path/.git" ]]; then
+              recovery_dir="$(mktemp -d)"
+              cleanup_recovery() { rm -rf "$recovery_dir"; }
+              trap cleanup_recovery EXIT
+
+              git clone --quiet --no-checkout --origin origin "$repository_url" "$recovery_dir"
+              # Use the temporary clone's object database and index to hash the
+              # existing deployment tree without modifying it.
+              GIT_DIR="$recovery_dir/.git" GIT_WORK_TREE="$deploy_path" git read-tree --empty
+              GIT_DIR="$recovery_dir/.git" GIT_WORK_TREE="$deploy_path" git add --all
+              deployed_tree="$(GIT_DIR="$recovery_dir/.git" git write-tree)"
+              recovery_ref="$(git -C "$recovery_dir" rev-list refs/remotes/origin/main | while read -r candidate; do
+                if [[ "$(git -C "$recovery_dir" rev-parse "$candidate^{tree}")" == "$deployed_tree" ]]; then
+                  printf '%s\\n' "$candidate"
+                  break
+                fi
+              done)"
+
+              if [[ -z "$recovery_ref" ]]; then
+                echo "VM_DEPLOY_PATH is not a Git checkout and its files do not exactly match origin/main: $deploy_path" >&2
+                echo "Refusing to overwrite it. Restore the checkout or correct VM_DEPLOY_PATH." >&2
+                exit 1
+              fi
+
+              mv "$recovery_dir/.git" "$deploy_path/.git"
+              git -C "$deploy_path" reset --hard "$recovery_ref"
+            else
+              echo "VM_DEPLOY_PATH is not a usable Git checkout: $deploy_path" >&2
+              echo "Refusing to overwrite it. Restore the checkout or correct VM_DEPLOY_PATH." >&2
+              exit 1
+            fi
           fi
 
           # A VM checkout is deployment state, not an editing workspace. Refuse

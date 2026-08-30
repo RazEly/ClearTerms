@@ -108,7 +108,40 @@ fi
 # Validates the rendered Compose schema. The stack intentionally has no public
 # container ports.
 docker compose "${compose_files[@]}" config --quiet
-docker compose "${compose_files[@]}" up --detach --build --remove-orphans
+
+# A checkout loss also loses its ignored .env. The named PostgreSQL volume can
+# still outlive that checkout, so its database role may retain the previous
+# password while a replacement .env has generated a new one. Start just the
+# database first and reconcile that one application role before the migration
+# job runs. A fresh volume already accepts the configured password and takes
+# the no-op path.
+postgres_password="$(sed -n 's/^[[:space:]]*POSTGRES_PASSWORD[[:space:]]*=[[:space:]]*//p' .env | tail -n 1)"
+docker compose "${compose_files[@]}" up --detach db
+for attempt in $(seq 1 30); do
+  if docker compose "${compose_files[@]}" exec --no-TTY db pg_isready -U clearterms -d clearterms >/dev/null 2>&1; then
+    break
+  fi
+  if [[ "$attempt" == 30 ]]; then
+    echo "PostgreSQL did not become ready while preparing deployment." >&2
+    exit 1
+  fi
+  sleep 1
+done
+
+if ! docker compose "${compose_files[@]}" exec --no-TTY --env "PGPASSWORD=$postgres_password" db \
+  psql --host 127.0.0.1 --username clearterms --dbname clearterms --command 'SELECT 1' >/dev/null; then
+  echo "Reconciling the ClearTerms PostgreSQL role with the deployment .env."
+  docker compose "${compose_files[@]}" exec --no-TTY --user postgres db \
+    psql --username postgres --dbname postgres --set ON_ERROR_STOP=on \
+      --set "password=$postgres_password" \
+      --command "ALTER ROLE clearterms PASSWORD :'password';"
+fi
+
+if ! docker compose "${compose_files[@]}" up --detach --build --remove-orphans; then
+  echo "Compose startup failed. Recent database and migration logs:" >&2
+  docker compose "${compose_files[@]}" logs --no-color --tail=200 db migrate >&2 || true
+  exit 1
+fi
 
 for attempt in $(seq 1 90); do
   if curl --fail --silent --show-error http://127.0.0.1:8000/ready >/dev/null; then

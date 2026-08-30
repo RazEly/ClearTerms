@@ -148,8 +148,7 @@ docker compose "${compose_files[@]}" exec --no-TTY --user root \
     { printf "local all clearterms trust\\n"; cat "$backup"; } > "$hba"
     kill -HUP 1
     psql --username clearterms --dbname postgres --set ON_ERROR_STOP=on \
-      --set "password=$NEW_POSTGRES_PASSWORD" \
-      --command "ALTER ROLE clearterms PASSWORD :'"'"'password'"'"';"
+      --command "ALTER ROLE clearterms PASSWORD \$clearterms\$$NEW_POSTGRES_PASSWORD\$clearterms\$;"
   '
 
 if ! docker compose "${compose_files[@]}" up --detach --build --remove-orphans; then

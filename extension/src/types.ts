@@ -55,7 +55,8 @@ export type Message =
 export interface AuthState {
   loggedIn: boolean
   email: string | null
-  origin: string | null
+  origin: string
+  available: boolean
 }
 
 // Result of on-demand detection. `injectable` is false on restricted pages

@@ -23,40 +23,53 @@ work; otherwise the popup shows a **Log in** button that opens the web app.
   Cross-origin agreement links are skipped.
 - `src/popup.ts` — UI: logged-out / idle / analyzing / result / error.
 
-## Build & load
+## Choose and load an extension
+
+The repository includes two ready-to-load, **tracked** unpacked extensions. A
+fresh GitHub clone can load either one; Node.js and `npm` are not required just
+to use the extension.
+
+In Chrome, open `chrome://extensions`, enable **Developer mode**, select **Load
+unpacked**, then choose exactly one directory:
+
+- `extension/dist-vm` — use this when the app is running on the public VM at
+  `http://20.120.20.113`.
+- `extension/dist-local` — use this when the app is running on this computer at
+  `http://localhost:5173`.
+
+The two extensions have separate permissions and never fall back to one another.
+That is intentional: a reachable server is not necessarily the server whose
+account, history, and analysis data you mean to use. Remove or disable the
+other unpacked extension if you have previously loaded it, to avoid duplicate
+toolbar icons.
+
+For an SSH-tunnel deployment, load the local extension only when the tunnel is
+bound to `localhost:5173`. Do not run a local ClearTerms stack on that port at
+the same time: Chrome cannot distinguish two applications with the same origin.
+
+## Rebuild the artifacts (maintainers)
+
+The two directories above are release artifacts and must be committed whenever
+extension source changes.
 
 ```bash
 cd extension
 npm install
-npm run build          # or: npm run watch
+npm run build                 # rebuilds dist-vm and dist-local
+npm run typecheck
 ```
 
-Then in Chrome: `chrome://extensions` → enable **Developer mode** → **Load
-unpacked** → select `extension/dist`. Reload the unpacked extension after each
+During development, rebuild one target at a time with `npm run build:vm` or
+`npm run build:local`; use the corresponding `watch:vm` or `watch:local`
+command for watch mode. Reload that unpacked extension in Chrome after a
 rebuild.
 
-## Config / origins
-
-The build prefers the deployed VM at `http://20.120.20.113`. Before it opens a
-login page or analyzes a document, the extension checks that VM's `/api/health`
-endpoint and automatically falls back to `http://localhost:5173` when the VM is
-unavailable (including through the private SSH-tunnel workflow). It has
-permissions and token storage for both origins, because they may use separate
-sessions.
-
-Set `CLEARTERMS_WEB_ORIGIN` only to replace the preferred VM; localhost remains
-the fallback. The API is reached through the web app's `/api` proxy, so port
-8000 is never needed by the extension.
+The VM artifact can target a replacement public HTTP VM:
 
 ```bash
-# Default: VM first, then localhost if the VM is unavailable
-npm run build
-
-# Different public HTTP VM, with localhost still as fallback
-CLEARTERMS_WEB_ORIGIN=http://203.0.113.10 npm run build
+CLEARTERMS_VM_WEB_ORIGIN=http://203.0.113.10 npm run build:vm
 ```
 
-`CLEARTERMS_WEB_ORIGIN` must be an origin-only HTTP URL (no path, query, or
-credentials). Reload `extension/dist` after every rebuild.
-
-For a local-only build, set `CLEARTERMS_WEB_ORIGIN=http://localhost:5173`.
+`CLEARTERMS_VM_WEB_ORIGIN` must be an origin-only HTTP URL (no path, query, or
+credentials). The API is reached through the web app's `/api` proxy, so port
+8000 is never needed by the extension.

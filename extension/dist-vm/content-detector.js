@@ -1,11 +1,6 @@
 "use strict";
 (() => {
   // src/config.ts
-  var WEB_ORIGIN = "http://20.120.20.113";
-  var BACKEND_ORIGIN = `${WEB_ORIGIN}/api`;
-  var LOGIN_PATH = "/login";
-  var HISTORY_URL = `${WEB_ORIGIN}/history`;
-  var LOGIN_URL = `${WEB_ORIGIN}${LOGIN_PATH}`;
   var MAX_ANALYZE_BYTES = 95e4;
 
   // src/content-detector.ts

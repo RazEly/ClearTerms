@@ -9,7 +9,7 @@
 import {
   ANALYZE_PATH,
   CACHE_SESSIONS_KEY,
-  WEB_ORIGINS,
+  WEB_ORIGIN,
   backendOrigin,
 } from './config'
 import type {
@@ -42,7 +42,7 @@ async function getCached(origin: string): Promise<CachedSession | null> {
 }
 
 async function setCached(origin: string, token: string | null, email: string | null): Promise<void> {
-  if (!WEB_ORIGINS.includes(origin)) return
+  if (origin !== WEB_ORIGIN) return
   const got = await chrome.storage.local.get(CACHE_SESSIONS_KEY)
   const sessions = { ...(got[CACHE_SESSIONS_KEY] as CachedSessions | undefined) }
   if (token) {
@@ -53,14 +53,14 @@ async function setCached(origin: string, token: string | null, email: string | n
   await chrome.storage.local.set({ [CACHE_SESSIONS_KEY]: sessions })
 }
 
-// A health check distinguishes an unavailable VM from a valid API response
-// (including a 401), so localhost is used only when the preferred origin is
-// actually down. Keep the probe short: it runs before a user-initiated action.
+// Use readiness rather than liveness: /health deliberately answers while a
+// dependency is recovering, but analysis needs the complete stack available.
+// Keep the probe short: it runs before a user-initiated action.
 async function originIsAvailable(origin: string): Promise<boolean> {
   const controller = new AbortController()
   const timeout = setTimeout(() => controller.abort(), 3_000)
   try {
-    const response = await fetch(`${backendOrigin(origin)}/health`, {
+    const response = await fetch(`${backendOrigin(origin)}/ready`, {
       cache: 'no-store',
       signal: controller.signal,
     })
@@ -70,14 +70,6 @@ async function originIsAvailable(origin: string): Promise<boolean> {
   } finally {
     clearTimeout(timeout)
   }
-}
-
-async function availableOrigins(): Promise<string[]> {
-  const checks = await Promise.all(WEB_ORIGINS.map(async (origin) => ({
-    origin,
-    available: await originIsAvailable(origin),
-  })))
-  return checks.filter(({ available }) => available).map(({ origin }) => origin)
 }
 
 // --- on-demand injection --------------------------------------------------
@@ -141,9 +133,10 @@ function fail(error: ErrorCode, message: string, origin?: string): AnalyzeResult
 }
 
 async function analyzeActiveTab(): Promise<AnalyzeResult> {
-  const origins = await availableOrigins()
-  const origin = origins[0]
-  if (!origin) return fail('NETWORK', 'ClearTerms is unreachable on the VM and localhost.')
+  const origin = WEB_ORIGIN
+  if (!(await originIsAvailable(origin))) {
+    return fail('NETWORK', 'The configured ClearTerms server is unavailable.', origin)
+  }
 
   const cached = await getCached(origin)
   if (!cached) return fail('NOT_LOGGED_IN', 'Log in to ClearTerms to analyze.', origin)
@@ -156,36 +149,23 @@ async function analyzeActiveTab(): Promise<AnalyzeResult> {
     return fail('NO_TEXT', "Couldn't find readable text on this page.")
   }
 
-  let res: Response | null = null
-  let responseOrigin = origin
-  for (const candidate of origins) {
-    const session = candidate === origin ? cached : await getCached(candidate)
-    // The fallback is useful only with a session for that separate app origin.
-    if (!session) continue
-    try {
-      const response = await fetch(`${backendOrigin(candidate)}${ANALYZE_PATH}`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${session.token}`,
-        },
-        body: JSON.stringify({ text: scraped.text, url: scraped.url || tab.url || null }),
-      })
-      // A proxy/upstream failure means the origin became unavailable after its
-      // health probe, so continue to localhost when it is available.
-      if ([502, 503, 504].includes(response.status) && candidate !== origins.at(-1)) continue
-      res = response
-      responseOrigin = candidate
-      break
-    } catch {
-      // Try the already-probed fallback origin before surfacing a network error.
-    }
+  let res: Response
+  try {
+    res = await fetch(`${backendOrigin(origin)}${ANALYZE_PATH}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${cached.token}`,
+      },
+      body: JSON.stringify({ text: scraped.text, url: scraped.url || tab.url || null }),
+    })
+  } catch {
+    return fail('NETWORK', 'The configured ClearTerms server is unavailable.', origin)
   }
-  if (!res) return fail('NETWORK', 'ClearTerms backend is unreachable. Is it running?')
 
   if (res.status === 401) {
-    await setCached(responseOrigin, null, null) // stale token — drop it and force re-login
-    return fail('UNAUTHORIZED', 'Session expired. Please log in again.', responseOrigin)
+    await setCached(origin, null, null) // stale token — drop it and force re-login
+    return fail('UNAUTHORIZED', 'Session expired. Please log in again.', origin)
   }
   if (res.status === 413) {
     return fail('TOO_LARGE', 'This document is too large to analyze.')
@@ -200,16 +180,16 @@ async function analyzeActiveTab(): Promise<AnalyzeResult> {
     verdict: data.verdict,
     analysisId: data.analysis_id,
     truncated: scraped.truncated,
-    origin: responseOrigin,
+    origin,
   }
 }
 
 // --- auth state -----------------------------------------------------------
 
 async function getAuthState(): Promise<AuthState> {
-  const origin = (await availableOrigins())[0] ?? null
-  const cached = origin ? await getCached(origin) : null
-  return { loggedIn: Boolean(cached), email: cached?.email ?? null, origin }
+  const available = await originIsAvailable(WEB_ORIGIN)
+  const cached = available ? await getCached(WEB_ORIGIN) : null
+  return { loggedIn: Boolean(cached), email: cached?.email ?? null, origin: WEB_ORIGIN, available }
 }
 
 // --- message router -------------------------------------------------------

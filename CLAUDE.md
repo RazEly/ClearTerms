@@ -193,7 +193,8 @@ below).
   backend-relative paths. No CORS configured on the backend (deliberate — revisit
   at deployment). Vote state (`like_count`, `dislike_count`, `my_vote`) ships on
   every post and comment read, so buttons render pressed-state on first paint.
-- **Chrome extension** (`extension/`, MV3, esbuild → `dist/`, no framework):
+- **Chrome extension** (`extension/`, MV3, esbuild → checked-in `dist-vm/` and
+  `dist-local/`, no framework):
   thin — scrapes page text and POSTs the same `POST /analyze` the web app uses;
   the result lands in web-app history. No login of its own: `content-token.ts`
   (the only static content script, web-app origin only) reads the JWT the web app
@@ -209,11 +210,12 @@ below).
   makes re-injection idempotent. `background.ts` is the **only** context that
   calls the backend (MV3 background `fetch` bypasses CORS for `host_permissions`
   origins) and keeps all state in `chrome.storage.local` (worker is ephemeral).
-  Dev origins live in **two places that must stay in sync** — `src/config.ts` and
-  `public/manifest.json` (`host_permissions` + `content_scripts` matches); add
-  prod origins to both. There is no passive badge (dropped with the always-on
-  script). Build/typecheck: `cd extension && npm run build` / `npm run typecheck`;
-  load unpacked from `extension/dist`.
+  Each artifact contains exactly one deployment origin; there is deliberately no
+  VM-to-local fallback. `build.mjs` is the single source of truth for the
+  compiled config and manifest permissions. There is no passive badge (dropped
+  with the always-on script). Build/typecheck: `cd extension && npm run build` /
+  `npm run typecheck`; load unpacked from `extension/dist-vm` or
+  `extension/dist-local`.
 
 - **Messages / DM** (`services/messages.py`, `api/messages.py`): one-to-one
   conversations. `Conversation` stores its pair canonically (`user_a_id <

@@ -2,27 +2,47 @@
 (() => {
   // src/config.ts
   var WEB_ORIGIN = "http://20.120.20.113";
-  var BACKEND_ORIGIN = `${WEB_ORIGIN}/api`;
-  var LOGIN_PATH = "/login";
+  function backendOrigin(webOrigin) {
+    return `${webOrigin}/api`;
+  }
   var ANALYZE_PATH = "/analyze";
-  var HISTORY_URL = `${WEB_ORIGIN}/history`;
-  var LOGIN_URL = `${WEB_ORIGIN}${LOGIN_PATH}`;
-  var CACHE_TOKEN_KEY = "ct_token";
-  var CACHE_EMAIL_KEY = "ct_email";
+  var CACHE_SESSIONS_KEY = "ct_sessions";
 
   // src/background.ts
-  async function getCached() {
-    const got = await chrome.storage.local.get([CACHE_TOKEN_KEY, CACHE_EMAIL_KEY]);
+  async function getCached(origin) {
+    const got = await chrome.storage.local.get(CACHE_SESSIONS_KEY);
+    const sessions = got[CACHE_SESSIONS_KEY];
+    const session = sessions?.[origin];
+    if (!session?.token) return null;
     return {
-      token: got[CACHE_TOKEN_KEY] ?? null,
-      email: got[CACHE_EMAIL_KEY] ?? null
+      token: session.token,
+      email: session.email ?? null
     };
   }
-  async function setCached(token, email) {
+  async function setCached(origin, token, email) {
+    if (origin !== WEB_ORIGIN) return;
+    const got = await chrome.storage.local.get(CACHE_SESSIONS_KEY);
+    const sessions = { ...got[CACHE_SESSIONS_KEY] };
     if (token) {
-      await chrome.storage.local.set({ [CACHE_TOKEN_KEY]: token, [CACHE_EMAIL_KEY]: email });
+      sessions[origin] = { token, email };
     } else {
-      await chrome.storage.local.remove([CACHE_TOKEN_KEY, CACHE_EMAIL_KEY]);
+      delete sessions[origin];
+    }
+    await chrome.storage.local.set({ [CACHE_SESSIONS_KEY]: sessions });
+  }
+  async function originIsAvailable(origin) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 3e3);
+    try {
+      const response = await fetch(`${backendOrigin(origin)}/ready`, {
+        cache: "no-store",
+        signal: controller.signal
+      });
+      return response.ok;
+    } catch {
+      return false;
+    } finally {
+      clearTimeout(timeout);
     }
   }
   async function ensureDetector(tabId) {
@@ -68,12 +88,16 @@
       }
     }
   }
-  function fail(error, message) {
-    return { ok: false, error, message };
+  function fail(error, message, origin) {
+    return origin ? { ok: false, error, message, origin } : { ok: false, error, message };
   }
   async function analyzeActiveTab() {
-    const { token } = await getCached();
-    if (!token) return fail("NOT_LOGGED_IN", "Log in to ClearTerms to analyze.");
+    const origin = WEB_ORIGIN;
+    if (!await originIsAvailable(origin)) {
+      return fail("NETWORK", "The configured ClearTerms server is unavailable.", origin);
+    }
+    const cached = await getCached(origin);
+    if (!cached) return fail("NOT_LOGGED_IN", "Log in to ClearTerms to analyze.", origin);
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     if (!tab?.id) return fail("UNKNOWN", "No active tab.");
     const scraped = await scrapeTab(tab.id);
@@ -82,20 +106,20 @@
     }
     let res;
     try {
-      res = await fetch(`${BACKEND_ORIGIN}${ANALYZE_PATH}`, {
+      res = await fetch(`${backendOrigin(origin)}${ANALYZE_PATH}`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token}`
+          Authorization: `Bearer ${cached.token}`
         },
         body: JSON.stringify({ text: scraped.text, url: scraped.url || tab.url || null })
       });
     } catch {
-      return fail("NETWORK", "ClearTerms backend is unreachable. Is it running?");
+      return fail("NETWORK", "The configured ClearTerms server is unavailable.", origin);
     }
     if (res.status === 401) {
-      await setCached(null, null);
-      return fail("UNAUTHORIZED", "Session expired. Please log in again.");
+      await setCached(origin, null, null);
+      return fail("UNAUTHORIZED", "Session expired. Please log in again.", origin);
     }
     if (res.status === 413) {
       return fail("TOO_LARGE", "This document is too large to analyze.");
@@ -108,17 +132,19 @@
       ok: true,
       verdict: data.verdict,
       analysisId: data.analysis_id,
-      truncated: scraped.truncated
+      truncated: scraped.truncated,
+      origin
     };
   }
   async function getAuthState() {
-    const { token, email } = await getCached();
-    return { loggedIn: Boolean(token), email };
+    const available = await originIsAvailable(WEB_ORIGIN);
+    const cached = available ? await getCached(WEB_ORIGIN) : null;
+    return { loggedIn: Boolean(cached), email: cached?.email ?? null, origin: WEB_ORIGIN, available };
   }
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     switch (msg.type) {
       case "AUTH_RELAY":
-        void setCached(msg.token, msg.email);
+        void setCached(msg.origin, msg.token, msg.email);
         return;
       case "GET_AUTH_STATE":
         getAuthState().then(sendResponse);

@@ -68,9 +68,20 @@ docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --detach --bui
 
 ### Load the Chrome extension
 
-1. Open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**,
-2. Select `extension/dist`.
-3. Sign in using the extension icon in the browser toolbar.
+No build is required after cloning the repository: the two unpacked extension
+artifacts are tracked in Git.
+
+1. Open `chrome://extensions`, enable **Developer mode**, and choose **Load unpacked**.
+2. Choose one artifact:
+   - `extension/dist-vm` for the public VM at `http://20.120.20.113`; or
+   - `extension/dist-local` for the local app at `http://localhost:5173`.
+3. Sign in using that extension's toolbar icon.
+
+These are deliberately separate extensions. They do not automatically fail over
+between the VM and localhost, so analyses always use the environment you chose.
+Disable the other one if it was previously loaded to avoid duplicate icons. See
+[`extension/README.md`](extension/README.md) for SSH-tunnel guidance and
+maintainer rebuild instructions.
 
 ## How to run the tests
 

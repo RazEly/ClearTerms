@@ -120,15 +120,14 @@ jobs:
       - name: Typecheck
         run: npm run typecheck
 
-      - name: Build unpacked extension
+      - name: Build checked-in unpacked extensions
         run: npm run build
 
-      - name: Build public-IP extension
-        env:
-          CLEARTERMS_WEB_ORIGIN: http://203.0.113.10
+      - name: Verify extension artifacts and origins
         run: |
-          npm run build
-          node -e 'const m = require("./dist/manifest.json"); if (m.host_permissions[0] !== "http://203.0.113.10/*" || m.content_scripts[0].matches[0] !== "http://203.0.113.10/*") process.exit(1)'
+          git ls-files --error-unmatch dist-vm/manifest.json dist-local/manifest.json
+          node -e 'const vm = require("./dist-vm/manifest.json"), local = require("./dist-local/manifest.json"); if (vm.host_permissions.join() !== "http://20.120.20.113/*" || vm.content_scripts[0].matches.join() !== "http://20.120.20.113/*" || local.host_permissions.join() !== "http://localhost:5173/*" || local.content_scripts[0].matches.join() !== "http://localhost:5173/*") process.exit(1)'
+          git diff --exit-code -- dist-vm dist-local
 
   images:
     name: Images (docker build)

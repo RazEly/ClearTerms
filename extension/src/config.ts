@@ -1,10 +1,9 @@
-// `build.mjs` injects these preferred-to-fallback origins and writes matching
-// manifest permissions. The default is the public VM; localhost is retained
-// for an unavailable VM and the private SSH-tunnel workflow.
-declare const __CLEARTERMS_WEB_ORIGINS__: readonly string[]
+// `build.mjs` injects exactly one origin and writes matching manifest
+// permissions. VM and local are distinct unpacked extensions, so a reachable
+// deployment can never silently override the one the user chose to load.
+declare const __CLEARTERMS_WEB_ORIGIN__: string
 
-export const WEB_ORIGINS = __CLEARTERMS_WEB_ORIGINS__
-export const PRIMARY_WEB_ORIGIN = WEB_ORIGINS[0]
+export const WEB_ORIGIN = __CLEARTERMS_WEB_ORIGIN__
 // The frontend proxy is the extension's only backend entry point. This keeps
 // the FastAPI port private in both local and public deployments.
 export function backendOrigin(webOrigin: string): string {

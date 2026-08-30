@@ -1,14 +1,14 @@
 // Popup UI. Holds no token itself — it only asks the worker for auth state and
 // analysis results, and opens web-app tabs for login / result deep links.
 
-import { PRIMARY_WEB_ORIGIN, analysisDetailUrl, historyUrl, loginUrl } from './config'
+import { WEB_ORIGIN, analysisDetailUrl, historyUrl, loginUrl } from './config'
 import type { AnalyzeResult, AuthState, DetectResult, Message } from './types'
 
 const root = document.getElementById('root') as HTMLElement
 const emailEl = document.getElementById('email') as HTMLElement
 // Updated when the popup opens so a login prompt keeps using the origin that
 // was reachable for this popup session.
-let selectedWebOrigin = PRIMARY_WEB_ORIGIN
+let selectedWebOrigin = WEB_ORIGIN
 
 function send<R>(msg: Message): Promise<R> {
   return chrome.runtime.sendMessage(msg) as Promise<R>
@@ -43,6 +43,16 @@ function renderLoggedOut(origin: string, note?: string): void {
   root.append(
     el('p', { className: 'muted', textContent: note ?? 'Log in to ClearTerms to analyze this page.' }),
     btn,
+  )
+}
+
+function renderUnavailable(): void {
+  clear()
+  const retry = el('button', { className: 'btn-secondary', textContent: 'Try again' })
+  retry.addEventListener('click', () => void init())
+  root.append(
+    el('p', { className: 'error', textContent: 'The configured ClearTerms server is unavailable.' }),
+    retry,
   )
 }
 
@@ -136,8 +146,12 @@ async function runAnalyze(): Promise<void> {
 
 async function init(): Promise<void> {
   const state = await send<AuthState>({ type: 'GET_AUTH_STATE' })
-  const origin = state.origin ?? PRIMARY_WEB_ORIGIN
+  const origin = state.origin
   selectedWebOrigin = origin
+  if (!state.available) {
+    renderUnavailable()
+    return
+  }
   if (!state.loggedIn) {
     renderLoggedOut(origin)
     return

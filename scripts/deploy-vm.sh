@@ -129,10 +129,28 @@ for attempt in $(seq 1 30); do
 done
 
 echo "Synchronizing the ClearTerms PostgreSQL role with the deployment .env."
-docker compose "${compose_files[@]}" exec --no-TTY --user postgres db \
-  psql --username postgres --dbname postgres --set ON_ERROR_STOP=on \
-    --set "password=$postgres_password" \
-    --command "ALTER ROLE clearterms PASSWORD :'password';"
+# The cluster was initialized with POSTGRES_USER=clearterms, so it has no
+# separate `postgres` database role. Docker gives the deploy user root access
+# to the database container; temporarily prepend a Unix-socket-only trust rule
+# so that existing superuser can reset its own lost password. The original
+# pg_hba.conf is restored even if psql fails, before any network service runs.
+docker compose "${compose_files[@]}" exec --no-TTY --user root \
+  --env "NEW_POSTGRES_PASSWORD=$postgres_password" db sh -ec '
+    hba="$PGDATA/pg_hba.conf"
+    backup="$(mktemp "$PGDATA/pg_hba.conf.clearterms-recovery.XXXXXX")"
+    cp "$hba" "$backup"
+    cleanup() {
+      cat "$backup" > "$hba"
+      rm -f "$backup"
+      kill -HUP 1
+    }
+    trap cleanup EXIT
+    { printf "local all clearterms trust\\n"; cat "$backup"; } > "$hba"
+    kill -HUP 1
+    psql --username clearterms --dbname postgres --set ON_ERROR_STOP=on \
+      --set "password=$NEW_POSTGRES_PASSWORD" \
+      --command "ALTER ROLE clearterms PASSWORD :'"'"'password'"'"';"
+  '
 
 if ! docker compose "${compose_files[@]}" up --detach --build --remove-orphans; then
   echo "Compose startup failed. Recent database and migration logs:" >&2

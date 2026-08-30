@@ -48,6 +48,34 @@ For a VM/CD deployment, use `scripts/deploy-vm.sh` instead. It generates
 unique ignored `.env` credentials before PostgreSQL and MinIO create persistent
 volumes. Do not take a local default data volume and expose it publicly.
 
+### Operating a production VM
+
+GitHub CD is the normal way to deploy a new, CI-tested revision. You can also
+operate the existing VM directly after a reboot or planned shutdown; this does
+not require a new CD run. Docker services use `restart: unless-stopped`, so
+first check whether they resumed automatically:
+
+```bash
+cd <the VM_DEPLOY_PATH configured for CD>
+docker compose ps
+```
+
+If the stack is not running, start the already-deployed revision with the
+deployment script. Use the VM's stable public IPv4 address and its configured
+runtime (`cpu` below; use `gpu` only on a VM with the NVIDIA Docker runtime):
+
+```bash
+./scripts/deploy-vm.sh cpu --public-ip <VM_PUBLIC_IP>
+```
+
+This command is safe to repeat: it preserves the data volumes, reconciles
+deployment credentials, applies migrations, and waits for the backend to be
+ready. Do not use bare `docker compose up` for the production VM: it does not
+apply the CD public-IP settings and can use local defaults if `.env` is absent.
+Do not edit tracked files or delete the VM checkout or its ignored `.env`; CD
+intentionally refuses tracked changes, and `.env` contains the credentials for
+the persistent services. Keep a secure backup of that file.
+
 ### Installation
 
 1. Install Git, Docker and Compose V2.

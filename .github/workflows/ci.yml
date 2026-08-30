@@ -20,6 +20,43 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  windows-bash:
+    name: Windows Bash secret bootstrap
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      # Git for Windows honors .gitattributes during checkout. Source the
+      # shared library and exercise its generated .env once and on restart so
+      # a CRLF regression fails before the Linux-only deployment tests do.
+      - name: Validate Bash scripts and secret bootstrap
+        run: |
+          set -euo pipefail
+          bash -n setup.sh run.sh scripts/*.sh
+          project="$(mktemp -d)/project"
+          trap 'rm -rf "$project"' EXIT
+          mkdir -p "$project/scripts"
+          cp scripts/lib-common.sh "$project/scripts/"
+          printf '%s\n' \
+            'CLEARTERMS_JWT_SECRET=' \
+            'POSTGRES_PASSWORD=' \
+            'MINIO_ROOT_PASSWORD=' > "$project/.env.example"
+          (
+            cd "$project"
+            . scripts/lib-common.sh
+            ensure_compose_secrets
+            first="$(<.env)"
+            ensure_compose_secrets
+            [[ "$first" == "$(<.env)" ]]
+            for name in CLEARTERMS_JWT_SECRET POSTGRES_PASSWORD MINIO_ROOT_PASSWORD; do
+              value="$(sed -n "s/^${name}=//p" .env)"
+              [[ "$value" =~ ^[0-9a-f]{64}$ ]]
+            done
+          )
+
   backend:
     name: Backend (lint · type · test)
     runs-on: ubuntu-latest

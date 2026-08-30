@@ -25,58 +25,7 @@ The stack comprises:
 
 ## How to run
 
-### Dependencies
-
-All platforms need Git and enough Docker disk space and memory for the Ollama
-model.
-
-- **Docker Compose path:** Docker Engine plus the Compose V2 plugin on Linux,
-  or Docker Desktop on macOS and Windows. Windows must use Linux containers;
-- **Tests:** Docker is required because the backend test suite starts a
-  throwaway PostgreSQL container. `uv` is required for backend tests; Node.js
-  22+ and npm are required for frontend and extension checks.
-
-A fresh local clone can start with Docker Compose alone. Its credentials and
-ports are intentional local-only defaults: all published services bind to
-`127.0.0.1`, so no HTTP service is exposed on the machine's network address.
-
-```bash
-docker compose up --detach --build
-```
-
-For a VM/CD deployment, use `scripts/deploy-vm.sh` instead. It generates
-unique ignored `.env` credentials before PostgreSQL and MinIO create persistent
-volumes. Do not take a local default data volume and expose it publicly.
-
-### Operating a production VM
-
-GitHub CD is the normal way to deploy a new, CI-tested revision. You can also
-operate the existing VM directly after a reboot or planned shutdown; this does
-not require a new CD run. Docker services use `restart: unless-stopped`, so
-first check whether they resumed automatically:
-
-```bash
-cd <the VM_DEPLOY_PATH configured for CD>
-docker compose ps
-```
-
-If the stack is not running, start the already-deployed revision with the
-deployment script. Use the VM's stable public IPv4 address and its configured
-runtime (`cpu` below; use `gpu` only on a VM with the NVIDIA Docker runtime):
-
-```bash
-./scripts/deploy-vm.sh cpu --public-ip <VM_PUBLIC_IP>
-```
-
-This command is safe to repeat: it preserves the data volumes, reconciles
-deployment credentials, applies migrations, and waits for the backend to be
-ready. Do not use bare `docker compose up` for the production VM: it does not
-apply the CD public-IP settings and can use local defaults if `.env` is absent.
-Do not edit tracked files or delete the VM checkout or its ignored `.env`; CD
-intentionally refuses tracked changes, and `.env` contains the credentials for
-the persistent services. Keep a secure backup of that file.
-
-### Installation
+### Locally
 
 1. Install Git, Docker and Compose V2.
 2. Clone the repository and enter it:
@@ -94,6 +43,15 @@ the GPU overlay:
 docker compose -f docker-compose.yml -f docker-compose.gpu.yml up --detach --build
 ```
 
+### On VM
+
+1. Start the VM using Azure Portal
+2. go to GitHub Actions
+3. Click "CD"
+4. Click "Run Workflow"
+
+Site will be available on the public IP: `http://20.120.20.113`
+
 ### Load the Chrome extension
 
 No build is required after cloning the repository: the two unpacked extension
@@ -107,9 +65,6 @@ artifacts are tracked in Git.
 
 These are deliberately separate extensions. They do not automatically fail over
 between the VM and localhost, so analyses always use the environment you chose.
-Disable the other one if it was previously loaded to avoid duplicate icons. See
-[`extension/README.md`](extension/README.md) for SSH-tunnel guidance and
-maintainer rebuild instructions.
 
 ## How to run the tests
 

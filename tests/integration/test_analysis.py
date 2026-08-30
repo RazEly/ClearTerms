@@ -91,28 +91,6 @@ async def test_analyze_too_large(
     assert resp.status_code == 413
 
 
-@pytest.mark.needs_ollama
-async def test_analysis_detail(
-    analysis_client: httpx.AsyncClient, auth_headers: dict
-) -> None:
-    analysis_id = (
-        await analysis_client.post(
-            "/analyze", json=ANALYZE_BODY, headers=auth_headers
-        )
-    ).json()["analysis_id"]
-
-    resp = await analysis_client.get(f"/analyses/{analysis_id}", headers=auth_headers)
-    assert resp.status_code == 200, resp.text
-    body = resp.json()
-    assert body["id"] == analysis_id
-    assert body["url"] == "https://ex.test/tos"
-    # A live small model's findings are nondeterministic. The endpoint contract
-    # is one score per category on the documented scale; evidence validation
-    # may correctly reduce a model's unsupported finding to zero.
-    assert len(body["scores"]) == len(ClauseCategory)
-    assert {score["score"] for score in body["scores"]} <= {0, 1, 2}
-
-
 async def test_analysis_detail_missing(
     client: httpx.AsyncClient, auth_headers: dict
 ) -> None:

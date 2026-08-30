@@ -1,0 +1,3 @@
+# Bash parses CRLF function declarations as invalid syntax. Keep every shell
+# entrypoint portable when a Windows checkout has core.autocrlf enabled.
+*.sh text eol=lf

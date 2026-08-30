@@ -113,8 +113,8 @@ docker compose "${compose_files[@]}" config --quiet
 # still outlive that checkout, so its database role may retain the previous
 # password while a replacement .env has generated a new one. Start just the
 # database first and reconcile that one application role before the migration
-# job runs. A fresh volume already accepts the configured password and takes
-# the no-op path.
+# job runs. This is idempotent on an ordinary deploy and preserves the data in
+# the existing volume.
 postgres_password="$(sed -n 's/^[[:space:]]*POSTGRES_PASSWORD[[:space:]]*=[[:space:]]*//p' .env | tail -n 1)"
 docker compose "${compose_files[@]}" up --detach db
 for attempt in $(seq 1 30); do
@@ -128,14 +128,11 @@ for attempt in $(seq 1 30); do
   sleep 1
 done
 
-if ! docker compose "${compose_files[@]}" exec --no-TTY --env "PGPASSWORD=$postgres_password" db \
-  psql --host 127.0.0.1 --username clearterms --dbname clearterms --command 'SELECT 1' >/dev/null; then
-  echo "Reconciling the ClearTerms PostgreSQL role with the deployment .env."
-  docker compose "${compose_files[@]}" exec --no-TTY --user postgres db \
-    psql --username postgres --dbname postgres --set ON_ERROR_STOP=on \
-      --set "password=$postgres_password" \
-      --command "ALTER ROLE clearterms PASSWORD :'password';"
-fi
+echo "Synchronizing the ClearTerms PostgreSQL role with the deployment .env."
+docker compose "${compose_files[@]}" exec --no-TTY --user postgres db \
+  psql --username postgres --dbname postgres --set ON_ERROR_STOP=on \
+    --set "password=$postgres_password" \
+    --command "ALTER ROLE clearterms PASSWORD :'password';"
 
 if ! docker compose "${compose_files[@]}" up --detach --build --remove-orphans; then
   echo "Compose startup failed. Recent database and migration logs:" >&2

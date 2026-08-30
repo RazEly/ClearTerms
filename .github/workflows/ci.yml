@@ -3,7 +3,12 @@ name: CI
 on:
   push:
     branches: [main]   # feature branches are covered by the pull_request trigger
+    # Documentation-only changes do not affect the built artifacts or runtime.
+    paths-ignore:
+      - '**.md'
   pull_request:
+    paths-ignore:
+      - '**.md'
 
 # Least privilege: CI only reads the repo.
 permissions:
